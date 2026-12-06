@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+:root[data-theme="dark"] {
+  --color-canvas: #0c0a09;
+  --color-surface: #141210;
+  --color-surface-muted: #1c1917;
+  --color-ink: #fafaf9;
+  --color-ink-muted: #d6d3d1;
+  --color-accent: #10b981;
+  --color-accent-hover: #059669;
+  --color-border: rgba(255, 255, 255, 0.16);
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-danger: #ef4444;
+}
+
+:root[data-theme="light"] {
+  --color-canvas: #f8f7f4;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1efe9;
+  --color-ink: #17191c;
+  --color-ink-muted: #5c626d;
+  --color-accent: #0f5c4d;
+  --color-accent-hover: #0b473b;
+  --color-border: #d9d5cb;
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
+}
+
+:root[data-theme="dark"] .tg-glass-scope {
+  --color-canvas: rgba(12, 10, 9, 0.72);
+  --color-surface: rgba(12, 10, 9, 0.8);
+  --color-surface-muted: rgba(28, 25, 23, 0.78);
+  --color-ink: #fafaf9;
+  --color-ink-muted: #d6d3d1;
+  --color-border: rgba(255, 255, 255, 0.16);
+  --color-accent: #10b981;
+  --color-accent-hover: #059669;
+}
+
+:root[data-theme="light"] .tg-glass-scope {
+  --color-canvas: rgba(248, 247, 244, 0.85);
+  --color-surface: rgba(255, 255, 255, 0.92);
+  --color-surface-muted: rgba(241, 239, 233, 0.9);
+  --color-ink: #17191c;
+  --color-ink-muted: #4b5563;
+  --color-border: rgba(23, 25, 28, 0.14);
+  --color-accent: #0f5c4d;
+  --color-accent-hover: #0b473b;
+}
+
+:root[data-theme="light"] .tg-glass-scope.bg-stone-950,
+:root[data-theme="light"] .tg-theme-page {
+  background-color: #f4f2ec !important;
+  color: #17191c !important;
+}
+
+:root[data-theme="light"] .tg-theme-card {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+  color: #17191c !important;
+  border-color: rgba(23, 25, 28, 0.14) !important;
+}
+
+.tg-glass-scope .bg-surface {
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}

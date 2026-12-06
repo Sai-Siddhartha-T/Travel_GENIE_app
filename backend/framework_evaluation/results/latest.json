@@ -1,0 +1,46 @@
+{
+  "execution_mode": "not_run",
+  "live_calls_authorized": false,
+  "free_tier_only": true,
+  "providers": {
+    "groq": {
+      "configured_models": [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b"
+      ],
+      "free_tier_status": "account_status_unverified",
+      "model_access": "not_checked",
+      "metadata_requests": 0,
+      "inference_requests": 0,
+      "requests_consumed": 0,
+      "results": []
+    },
+    "gemini": {
+      "configured_models": [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite"
+      ],
+      "free_tier_status": "account_status_unverified",
+      "model_access": "not_checked",
+      "metadata_requests": 0,
+      "inference_requests": 0,
+      "requests_consumed": 0,
+      "results": []
+    },
+    "ollama": {
+      "configured_models": [
+        "llama3:latest"
+      ],
+      "free_tier_status": "local_no_provider_billing",
+      "model_access": "not_checked",
+      "metadata_requests": 0,
+      "inference_requests": 0,
+      "requests_consumed": 0,
+      "results": []
+    }
+  },
+  "scenario_ids": [],
+  "results": [],
+  "reason": "No provider preflight or model inference was executed during implementation."
+}

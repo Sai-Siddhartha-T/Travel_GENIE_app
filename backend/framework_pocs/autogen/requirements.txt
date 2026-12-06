@@ -1,0 +1,7 @@
+autogen-agentchat==0.7.5
+autogen-core==0.7.5
+autogen-ext[mcp]==0.7.5
+mcp==1.30.0
+pydantic==2.14.4
+iso4217==1.16.20260101
+pytest==9.2.0

@@ -1,0 +1,90 @@
+import asyncio
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+from mcp.types import CallToolResult
+from pydantic import ValidationError
+
+from app.schemas.travel import TravelRequest
+from framework_pocs.microsoft_agent_framework.discovery import BACKEND, discover, parse_result
+from framework_pocs.microsoft_agent_framework.models import Decision
+from framework_pocs.microsoft_agent_framework.service import advance
+
+REQUEST = dict(origin="Pune", destination="Hyderabad", departure_date="2027-01-01",
+               return_date="2027-01-03", travellers=2, budget=5000, currency="INR")
+
+
+def cli(store: Path, action: str, payload: dict) -> dict:
+    run = subprocess.run([sys.executable, "-m", "framework_pocs.microsoft_agent_framework",
+                          action, "--store", str(store)], cwd=BACKEND, input=json.dumps(payload),
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def review(state: dict, decision: str, feedback: str = "") -> dict:
+    return {key: state[key] for key in ("workflow_id", "itinerary_version", "content_hash")} | {
+        "decision": decision, "feedback": feedback}
+
+
+def test_restart_revision_approval_and_duplicate(tmp_path: Path) -> None:
+    initial = cli(tmp_path, "start", REQUEST)
+    assert initial["workflow_status"] == "awaiting_review"
+    assert initial["approval_status"] == "pending" and initial["final_itinerary"] is None
+    assert initial["extracted_requirements"] == REQUEST | {"interests": []}
+    assert initial["discovered_attractions"]["is_mock"]
+    assert all(a["source"] == "mock_fixture" for a in initial["discovered_attractions"]["attractions"])
+    assert [v["date"] for v in initial["proposed_itinerary"]] == ["2027-01-01","2027-01-02","2027-01-03"]
+    assert list((tmp_path / initial["workflow_id"] / "checkpoints").glob("*.json"))
+    stale = Decision.model_validate(review(initial, "approve"))
+    with pytest.raises(ValueError):
+        asyncio.run(advance(tmp_path, decision=stale.model_copy(update={"content_hash": "0"*64})))
+    revised = cli(tmp_path, "review", review(initial, "modify", "hyd_003,hyd_001"))
+    assert revised["itinerary_version"] == 2 and revised["content_hash"] != initial["content_hash"]
+    assert revised["workflow_status"] == "awaiting_review" and revised["final_itinerary"] is None
+    assert [v["place_id"] for v in revised["proposed_itinerary"]] == ["hyd_003", "hyd_001"]
+    with pytest.raises(ValueError):
+        asyncio.run(advance(tmp_path, decision=stale))
+    approved = review(revised, "approve")
+    final = cli(tmp_path, "review", approved)
+    assert final["final_itinerary"] == revised["proposed_itinerary"]
+    assert final["approval_status"] == "approved" and final["workflow_status"] == "completed"
+    with pytest.raises(ValueError):
+        asyncio.run(advance(tmp_path, decision=Decision.model_validate(approved)))
+    with sqlite3.connect(tmp_path / final["workflow_id"] / "review.db") as db:
+        assert json.loads(db.execute("SELECT state FROM review").fetchone()[0])["final_itinerary"] == final["final_itinerary"]
+
+
+def test_filtered_discovery_and_rejection(tmp_path: Path) -> None:
+    initial = cli(tmp_path, "start", REQUEST | {"interests": ["museum"]})
+    assert [v["place_id"] for v in initial["proposed_itinerary"]] == ["hyd_003"]
+    with pytest.raises(ValidationError):
+        Decision.model_validate(review(initial, "reject"))
+    rejected = cli(tmp_path, "review", review(initial, "reject", "Dates changed"))
+    assert rejected["workflow_status"] == rejected["approval_status"] == "rejected"
+    assert rejected["human_feedback"] == ["Dates changed"] and rejected["final_itinerary"] is None
+
+
+def test_unknown_destination(tmp_path: Path) -> None:
+    state = asyncio.run(advance(tmp_path, request=REQUEST | {"destination": "Paris"}))
+    assert state.workflow_status == "no_attractions" and state.final_itinerary is None
+
+
+def test_unavailable_server(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="Attraction discovery failed"):
+        asyncio.run(discover(TravelRequest.model_validate(REQUEST), tmp_path / "missing-python"))
+
+
+def test_missing_requirements(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="travellers"):
+        asyncio.run(advance(tmp_path, request={"origin": "Pune"}))
+    assert not list(tmp_path.iterdir())
+
+
+def test_invalid_structured_result() -> None:
+    with pytest.raises(ValidationError):
+        parse_result(CallToolResult(content=[], structured_content={"destination": "Hyderabad"}))

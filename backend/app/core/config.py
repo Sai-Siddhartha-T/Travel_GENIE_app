@@ -1,0 +1,122 @@
+"""Application configuration loaded from environment variables."""
+
+from typing import Literal
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration for the Travel-Genie backend."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    environment: str = "development"
+    # SQLAlchemy SQL echo is opt-in because it logs statement parameters,
+    # which include travel dates, destinations and budgets.
+    sql_echo: bool = False
+
+    database_url: str = "postgresql+psycopg://postgres@127.0.0.1:5432/travel_genie"
+    database_sync_url: str = "postgresql+psycopg://postgres@127.0.0.1:5432/travel_genie"
+    database_test_url: str = "postgresql+psycopg://postgres@127.0.0.1:5432/travel_genie_test"
+    database_test_sync_url: str = "postgresql+psycopg://postgres@127.0.0.1:5432/travel_genie_test"
+
+    # LangGraph checkpoint persistence (same PostgreSQL instance by default).
+    checkpoint_database_url: str = "postgresql://postgres@127.0.0.1:5432/travel_genie"
+
+    attraction_provider: Literal["mock", "google", "serpapi"] = "mock"
+    hotel_provider: Literal["mock", "serpapi"] = "mock"
+    restaurant_provider: Literal["mock", "serpapi"] = "mock"
+    transport_provider: Literal["mock", "live"] = "mock"
+    geocoding_provider: Literal["mock", "google"] = "mock"
+    routes_provider: Literal["mock", "google", "ors"] = "ors"
+    routes_timeout_seconds: float = Field(default=6.0, gt=0, le=30)
+    google_maps_api_key: SecretStr | None = None
+    serpapi_api_key: SecretStr | None = None
+    ors_api_key: SecretStr | None = None
+    ors_timeout_seconds: float = Field(default=6.0, gt=0, le=30)
+    places_cache_ttl_seconds: int = Field(default=0, ge=0, le=86400)
+
+    # Bounded AutoGen subsystem limits.
+    autogen_timeout_seconds: float = 30.0
+    autogen_max_attempts: int = 2
+    mcp_timeout_seconds: float = 30.0
+
+    # Unified LLM provider settings (Milestone 5.4.1).
+    llm_provider: Literal["mock", "gemini", "groq", "ollama"] = "mock"
+    llm_model: str = "deterministic-mock"
+    llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    llm_max_retries: int = Field(default=1, ge=0, le=5)
+    llm_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    llm_max_output_tokens: int = Field(default=1024, ge=1, le=32768)
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_base_url: str = Field(default="http://localhost:11434")
+
+    # Deterministic product limits.
+    max_trip_duration_days: int = 30
+    max_travellers: int = 50
+
+    # Optional observability. The application must work with tracing disabled.
+    langsmith_tracing: bool = False
+    langsmith_api_key: str | None = None
+    langsmith_project: str = "travel-genie"
+
+    # Razorpay Test-Mode payment configuration (Milestone 8.1).
+    razorpay_mode: Literal["test", "live"] = "test"
+    razorpay_allow_live_mode: bool = False
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: SecretStr | None = None
+    razorpay_webhook_secret: SecretStr | None = None
+    razorpay_base_url: str = "https://api.razorpay.com/v1"
+    razorpay_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
+
+    log_level: str = "INFO"
+
+
+settings = Settings()
+
+
+def provider_readiness() -> dict[str, object]:
+    """Return provider configuration readiness without exposing credentials."""
+    has_google_key = bool(
+        settings.google_maps_api_key
+        and settings.google_maps_api_key.get_secret_value().strip()
+    )
+    has_ors_key = bool(
+        settings.ors_api_key
+        and settings.ors_api_key.get_secret_value().strip()
+    )
+    has_serpapi_key = bool(
+        settings.serpapi_api_key
+        and settings.serpapi_api_key.get_secret_value().strip()
+    )
+    issues: list[str] = []
+    if settings.attraction_provider == "google" and not has_google_key:
+        issues.append("ATTRACTION_PROVIDER=google requires GOOGLE_MAPS_API_KEY")
+    if settings.attraction_provider == "serpapi" and not has_serpapi_key:
+        issues.append("ATTRACTION_PROVIDER=serpapi requires SERPAPI_API_KEY")
+    if settings.geocoding_provider == "google" and not has_google_key:
+        issues.append("GEOCODING_PROVIDER=google requires GOOGLE_MAPS_API_KEY")
+    if settings.routes_provider == "google" and not has_google_key:
+        issues.append("ROUTES_PROVIDER=google requires GOOGLE_MAPS_API_KEY")
+    if settings.routes_provider == "ors" and not has_ors_key:
+        issues.append("ROUTES_PROVIDER=ors requires ORS_API_KEY")
+    return {
+        "attraction_provider": settings.attraction_provider,
+        "hotel_provider": settings.hotel_provider,
+        "restaurant_provider": settings.restaurant_provider,
+        "geocoding_provider": settings.geocoding_provider,
+        "routes_provider": settings.routes_provider,
+        "google_maps_api_key_configured": has_google_key,
+        "ors_api_key_configured": has_ors_key,
+        "serpapi_api_key_configured": has_serpapi_key,
+        "ready": len(issues) == 0,
+        "issues": issues,
+    }
+
+

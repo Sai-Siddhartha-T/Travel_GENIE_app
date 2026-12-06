@@ -1,0 +1,3 @@
+-r ../../../requirements.txt
+agent-framework-core==1.26.0
+tenacity==9.2.1

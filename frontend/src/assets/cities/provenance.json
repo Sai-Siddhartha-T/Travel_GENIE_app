@@ -1,0 +1,202 @@
+[
+  {
+    "city": "pune",
+    "file": "src/assets/cities/pune/hero.jpg",
+    "size_bytes": 215326,
+    "license": "CC BY-SA 3.0",
+    "artist": "Jainswatantra",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Family_Tree_of_Peshwas_at_Shaniwar_Wada,_Pune.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "hyderabad",
+    "file": "src/assets/cities/hyderabad/hero.jpg",
+    "size_bytes": 460636,
+    "license": "CC BY-SA 3.0",
+    "artist": "Gopikrishna Narla",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Charminar-Pride_of_Hyderabad.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "mumbai",
+    "file": "src/assets/cities/mumbai/hero.jpg",
+    "size_bytes": 398081,
+    "license": "CC BY-SA 4.0",
+    "artist": "iMahesh",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Commemorative_Inscription_for_the_Landing_of_King_George_V_and_Queen_Mary_at_Gateway_of_India,_1911.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "delhi",
+    "file": "src/assets/cities/delhi/hero.jpg",
+    "size_bytes": 559874,
+    "license": "CC BY-SA 4.0",
+    "artist": "Jakub Ha\u0142un",
+    "source_url": "https://commons.wikimedia.org/wiki/File:20191203_Czerwony_Fort_w_Delhi_0528_6405_DxO.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "jaipur",
+    "file": "src/assets/cities/jaipur/hero.jpg",
+    "size_bytes": 558848,
+    "license": "CC BY-SA 4.0",
+    "artist": "Jakub Ha\u0142un",
+    "source_url": "https://commons.wikimedia.org/wiki/File:20191218,_Hawa_Mahal_(The_Palace_of_Winds)_in_Jaipur,_1128_9119.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "agra",
+    "file": "src/assets/cities/agra/hero.jpg",
+    "size_bytes": 213440,
+    "license": "CC BY-SA 4.0",
+    "artist": "Antrix3",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Aks_The_Reflection_Taj_Mahal.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "varanasi",
+    "file": "src/assets/cities/varanasi/hero.jpg",
+    "size_bytes": 458074,
+    "license": "CC BY-SA 4.0",
+    "artist": "Sulagna Halder",
+    "source_url": "https://commons.wikimedia.org/wiki/File:DASHASHWAMEDH_GHAT,_VARANASI.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "amritsar",
+    "file": "src/assets/cities/amritsar/hero.jpg",
+    "size_bytes": 262265,
+    "license": "CC BY-SA 2.0",
+    "artist": "Jasleen Kaur",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Akal_Takht_and_Harmandir_Sahib,_Amritsar,_Punjab,_India.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "udaipur",
+    "file": "src/assets/cities/udaipur/hero.jpg",
+    "size_bytes": 320343,
+    "license": "CC BY-SA 4.0",
+    "artist": "Jakub Ha\u0142un",
+    "source_url": "https://commons.wikimedia.org/wiki/File:20191207_City_Palace,_Mohan_Temple_and_Lake_Pichola,_Udaipur,_1523_7262.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "mysore",
+    "file": "src/assets/cities/mysore/hero.jpg",
+    "size_bytes": 161442,
+    "license": "CC BY 2.0",
+    "artist": "Hari R",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Mysore_Palace_(1).jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "chennai",
+    "file": "src/assets/cities/chennai/hero.jpg",
+    "size_bytes": 343374,
+    "license": "CC BY 3.0",
+    "artist": "Sailko",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Chennai,_Arulmigu_Kapaleeswarar,_templi_interni_01.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "kolkata",
+    "file": "src/assets/cities/kolkata/hero.jpg",
+    "size_bytes": 397278,
+    "license": "CC BY-SA 3.0",
+    "artist": "Bernard Gagnon",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Pavilion_at_the_Victoria_Memorial,_Kolkata_01.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "bengaluru",
+    "file": "src/assets/cities/bengaluru/hero.jpg",
+    "size_bytes": 610095,
+    "license": "CC BY-SA 4.0",
+    "artist": "CreativoCamaal (Lens Naayak Photography)",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Lalbagh_(Lal_Baugh)_Botanical_Garden_in_Bangalore_(now_Bengaluru)_1.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "ahmedabad",
+    "file": "src/assets/cities/ahmedabad/hero.jpg",
+    "size_bytes": 347711,
+    "license": "CC BY-SA 4.0",
+    "artist": "Snehrashmi",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Sabarmati_Ashram_-_Ahmedabad_-_Gujarat_-_DSC001.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "kochi",
+    "file": "src/assets/cities/kochi/hero.jpg",
+    "size_bytes": 120632,
+    "license": "CC BY-SA 4.0",
+    "artist": "Ingo Mehling",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Chinese_Fishing_Nets_-_2.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "goa",
+    "file": "src/assets/cities/goa/hero.jpg",
+    "size_bytes": 316310,
+    "license": "CC BY-SA 4.0",
+    "artist": "iMahesh",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Basilica_of_Bom_Jesus_and_vehicles_parked_infront.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "manali",
+    "file": "src/assets/cities/manali/hero.jpg",
+    "size_bytes": 625460,
+    "license": "CC BY-SA 4.0",
+    "artist": "Vinayaraj",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Hadimba_Devi_Temple,_Hidimba_Devi_Temple_Dhungari_Temple_Manali_and_around_vrtmrgmpksk_(11).jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "pondicherry",
+    "file": "src/assets/cities/pondicherry/hero.jpg",
+    "size_bytes": 152998,
+    "license": "CC BY 3.0",
+    "artist": "Dey.sandip",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Beach_Promenade,_Pondicherry,_India.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "srinagar",
+    "file": "src/assets/cities/srinagar/hero.jpg",
+    "size_bytes": 331963,
+    "license": "CC BY-SA 4.0",
+    "artist": "Dashrathgoyal85",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Dal_Lake,_Srinagar,_Jammu_and_Kashmir.jpg",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "shimla",
+    "file": "src/assets/cities/shimla/hero.jpg",
+    "size_bytes": 296271,
+    "license": "CC BY 3.0",
+    "artist": "ShashankSharma2511",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Ridge,_Shimla.JPG",
+    "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  }
+]

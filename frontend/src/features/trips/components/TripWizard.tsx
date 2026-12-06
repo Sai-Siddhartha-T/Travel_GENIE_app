@@ -1,0 +1,1206 @@
+import { useQuery } from "@tanstack/react-query";
+import { motion } from "framer-motion";
+import {
+  Bus,
+  Car,
+  Check,
+  Download,
+  Hotel,
+  Plane,
+  Plus,
+  Sparkles,
+  Star,
+  Train,
+  Trash2,
+  Utensils,
+  Wallet,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { searchIndiaFlights } from "../../../api/trips";
+import { Button } from "../../../components/ui/Button";
+import { ErrorState } from "../../../components/ui/StatusStates";
+import { useI18n } from "../../../i18n/translations";
+import type { TravelMode, TripCreateRequest } from "../../../types/api";
+import { CITIES, TRAVEL_CATEGORIES } from "../../destinations/data/cities";
+import { CITY_FAMOUS_PLACES } from "../../destinations/data/cityAttractions";
+
+type IntercityMode = "FLIGHT" | "RAIL" | "BUS" | "DRIVE";
+
+const INTERCITY_MODES: { value: IntercityMode; label: string; routeMode: TravelMode }[] = [
+  { value: "FLIGHT", label: "Flight (SerpApi Google Flights)", routeMode: "DRIVE" },
+  { value: "RAIL", label: "Railways (IRCTC Trains)", routeMode: "DRIVE" },
+  { value: "BUS", label: "Intercity Bus (AC Sleeper / Volvo)", routeMode: "DRIVE" },
+  { value: "DRIVE", label: "Car / Cab (Ola Outstation / Drive)", routeMode: "DRIVE" },
+];
+
+interface BudgetHotelTemplate {
+  id: string;
+  nameSuffix: string;
+  tier: string;
+  nightlyInr: number;
+  rating: number;
+  imageIndex: number;
+}
+
+const HOTEL_TEMPLATES: BudgetHotelTemplate[] = [
+  { id: "budget-inn", nameSuffix: "Central Residency", tier: "Value Stay", nightlyInr: 1800, rating: 4.3, imageIndex: 1 },
+  { id: "boutique", nameSuffix: "Heritage Boutique Hotel", tier: "Mid-Range", nightlyInr: 3200, rating: 4.6, imageIndex: 2 },
+  { id: "grand", nameSuffix: "Grand Palace Resort", tier: "Premium", nightlyInr: 5800, rating: 4.8, imageIndex: 3 },
+];
+
+interface TransportCardOption {
+  id: string;
+  title: string;
+  subtitle: string;
+  duration: string;
+  priceInr: number;
+  imageUrl: string;
+  mode: IntercityMode;
+}
+
+interface FoodCafeOption {
+  id: string;
+  name: string;
+  cuisine: string;
+  rating: number;
+  dailyPriceInr: number;
+  imageUrl: string;
+}
+
+interface TripWizardProps {
+  initialOrigin: string;
+  initialDestination: string;
+  isSubmitting: boolean;
+  submitError: string | null;
+  onSubmit: (payload: TripCreateRequest) => void;
+  onCitiesChange?: (originName: string, destinationName: string) => void;
+}
+
+export function TripWizard({
+  initialOrigin,
+  initialDestination,
+  isSubmitting,
+  submitError,
+  onSubmit,
+  onCitiesChange,
+}: TripWizardProps) {
+  const { t } = useI18n();
+  const steps = [
+    t.stepCities,
+    t.stepDates,
+    t.stepTravellers,
+    t.stepBudget,
+    t.stepHotel,
+    t.stepPlaces,
+    t.stepReview,
+  ];
+
+  const [step, setStep] = useState(0);
+  const [origin, setOrigin] = useState(initialOrigin || "Pune");
+  const [destination, setDestination] = useState(initialDestination || "Hyderabad");
+  const [departureDate, setDepartureDate] = useState("");
+  const [returnDate, setReturnDate] = useState("");
+  const [travellers, setTravellers] = useState(2);
+
+  // Separate area budgets (Total Budget auto-calculated at top)
+  const [travelBudget, setTravelBudget] = useState(12000);
+  const [hotelBudget, setHotelBudget] = useState(10000);
+  const [foodBudget, setFoodBudget] = useState(5000);
+  const [miscBudget, setMiscBudget] = useState(3000);
+  const totalBudget =
+    Math.max(0, Number(travelBudget) || 0) +
+    Math.max(0, Number(hotelBudget) || 0) +
+    Math.max(0, Number(foodBudget) || 0) +
+    Math.max(0, Number(miscBudget) || 0);
+
+  const [intercityMode, setIntercityMode] = useState<IntercityMode>("FLIGHT");
+  const [selectedTransportId, setSelectedTransportId] = useState<string>("rail-1");
+  const [interests, setInterests] = useState<string[]>(["Heritage", "Culture"]);
+  const [selectedHotelId, setSelectedHotelId] = useState<string | null>("budget-inn");
+  const [selectedFoodIds, setSelectedFoodIds] = useState<string[]>(["food-1", "food-2"]);
+  const [dayPlaces, setDayPlaces] = useState<Record<number, string[]>>({ 1: [] });
+  const [placeDrafts, setPlaceDrafts] = useState<Record<number, string>>({});
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onCitiesChange?.(origin, destination);
+  }, [origin, destination, onCitiesChange]);
+
+  const originCity = useMemo(
+    () =>
+      CITIES.find((c) => c.name.toLowerCase() === origin.toLowerCase()) ??
+      CITIES[0]!,
+    [origin]
+  );
+
+  const destCity = useMemo(
+    () =>
+      CITIES.find((c) => c.name.toLowerCase() === destination.toLowerCase()) ??
+      CITIES[1]!,
+    [destination]
+  );
+
+  const cityTailoredInterests = useMemo(() => {
+    const combined = new Set<string>([
+      ...TRAVEL_CATEGORIES,
+      ...destCity.categories,
+      ...destCity.keywords.slice(0, 4).map((k) => k.charAt(0).toUpperCase() + k.slice(1)),
+    ]);
+    return Array.from(combined);
+  }, [destCity]);
+
+  const durationDays =
+    departureDate && returnDate && returnDate > departureDate
+      ? Math.round(
+          (new Date(returnDate).getTime() - new Date(departureDate).getTime()) /
+            (1000 * 60 * 60 * 24)
+        ) + 1
+      : 0;
+  const activeDays = Math.max(1, durationDays || 3);
+  const nights = Math.max(1, durationDays > 0 ? durationDays - 1 : 2);
+
+  // Live SerpApi flights when Flight mode is active
+  const queryFlightDate = departureDate || "2027-01-15";
+  const flightsQuery = useQuery({
+    queryKey: ["wizard-flights", origin, destination, queryFlightDate, travellers],
+    queryFn: () => searchIndiaFlights(origin, destination, queryFlightDate, travellers),
+    enabled: step === 3 && intercityMode === "FLIGHT" && Boolean(origin && destination),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  // Transport cards based on selected travel mode & travelBudget
+  const transportCards = useMemo<TransportCardOption[]>(() => {
+    const destImg = `/cities/${destCity.id}/place-1.jpg`;
+    const origImg = `/cities/${originCity.id}/place-1.jpg`;
+    if (intercityMode === "FLIGHT") {
+      const live = (flightsQuery.data?.flights ?? []).slice(0, 3).map((f, idx) => ({
+        id: f.candidate_id || `flight-${idx}`,
+        title: `${f.carrier} (${f.flight_number})`,
+        subtitle: `${f.departure_airport} → ${f.arrival_airport} • ${f.stops === 0 ? "Non-stop" : `${f.stops} stop`}`,
+        duration: `${f.duration_minutes} min`,
+        priceInr: f.fare_paise != null ? Math.round(f.fare_paise / 100) : 4200 * travellers,
+        imageUrl: idx % 2 === 0 ? destImg : origImg,
+        mode: "FLIGHT" as const,
+      }));
+      if (live.length > 0) return live;
+      return [
+        {
+          id: "flight-saver",
+          title: `IndiGo Saver • ${origin} → ${destination}`,
+          subtitle: "Non-stop Morning Flight",
+          duration: "1h 25m",
+          priceInr: 3600 * travellers,
+          imageUrl: destImg,
+          mode: "FLIGHT",
+        },
+        {
+          id: "flight-flex",
+          title: `Air India Express • ${origin} → ${destination}`,
+          subtitle: "Direct Afternoon Flight + Cabin Bag",
+          duration: "1h 35m",
+          priceInr: 4400 * travellers,
+          imageUrl: origImg,
+          mode: "FLIGHT",
+        },
+        {
+          id: "flight-prime",
+          title: `Vistara / Air India • ${origin} → ${destination}`,
+          subtitle: "Evening Flight with Complimentary Meal",
+          duration: "1h 30m",
+          priceInr: 5600 * travellers,
+          imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+          mode: "FLIGHT",
+        },
+      ];
+    }
+    if (intercityMode === "RAIL") {
+      return [
+        {
+          id: "rail-1",
+          title: `${origin}–${destination} Superfast Express (SL)`,
+          subtitle: "IRCTC Sleeper Class • Reserved Seats",
+          duration: "9h 30m",
+          priceInr: 650 * travellers,
+          imageUrl: origImg,
+          mode: "RAIL",
+        },
+        {
+          id: "rail-2",
+          title: `${origin}–${destination} Express (3A AC)`,
+          subtitle: "IRCTC 3-Tier AC • Bedding Included",
+          duration: "9h 15m",
+          priceInr: 1450 * travellers,
+          imageUrl: destImg,
+          mode: "RAIL",
+        },
+        {
+          id: "rail-3",
+          title: `${origin}–${destination} Shatabdi / 2A AC`,
+          subtitle: "IRCTC 2-Tier AC • Priority Fast Train",
+          duration: "8h 10m",
+          priceInr: 2250 * travellers,
+          imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+          mode: "RAIL",
+        },
+      ];
+    }
+    if (intercityMode === "BUS") {
+      return [
+        {
+          id: "bus-1",
+          title: `AC Seater Coach • ${origin} → ${destination}`,
+          subtitle: "Overnight Highway Express",
+          duration: "10h 30m",
+          priceInr: 850 * travellers,
+          imageUrl: origImg,
+          mode: "BUS",
+        },
+        {
+          id: "bus-2",
+          title: `Volvo Multi-Axle Sleeper • ${origin} → ${destination}`,
+          subtitle: "Semi-Sleeper / Berth + Charging",
+          duration: "9h 45m",
+          priceInr: 1350 * travellers,
+          imageUrl: destImg,
+          mode: "BUS",
+        },
+      ];
+    }
+    return [
+      {
+        id: "drive-1",
+        title: `Ola Outstation Sedan • ${origin} → ${destination}`,
+        subtitle: "AC Sedan (up to 4 pax) • Door-to-Door",
+        duration: "8h 30m",
+        priceInr: 5800,
+        imageUrl: origImg,
+        mode: "DRIVE",
+      },
+      {
+        id: "drive-2",
+        title: `Ola Outstation Prime SUV • ${origin} → ${destination}`,
+        subtitle: "Innova / Ertiga (up to 6 pax) • Extra Luggage",
+        duration: "8h 15m",
+        priceInr: 8200,
+        imageUrl: destImg,
+        mode: "DRIVE",
+      },
+    ];
+  }, [intercityMode, flightsQuery.data, origin, destination, travellers, destCity.id, originCity.id]);
+
+  const budgetFittingTransport = useMemo(
+    () => transportCards.filter((c) => c.priceInr <= travelBudget),
+    [transportCards, travelBudget]
+  );
+
+  const selectedTransport =
+    transportCards.find((c) => c.id === selectedTransportId) ??
+    budgetFittingTransport[0] ??
+    transportCards[0] ??
+    null;
+
+  // Hotels with images under Staying Hotel Budget
+  const allHotels = useMemo(
+    () =>
+      HOTEL_TEMPLATES.map((tpl) => ({
+        ...tpl,
+        name: `${destCity.name} ${tpl.nameSuffix}`,
+        totalStayInr: tpl.nightlyInr * nights,
+        imageUrl: `/cities/${destCity.id}/place-${tpl.imageIndex}.jpg`,
+      })),
+    [destCity.id, destCity.name, nights]
+  );
+
+  const budgetHotels = useMemo(
+    () => allHotels.filter((h) => h.totalStayInr <= hotelBudget),
+    [allHotels, hotelBudget]
+  );
+
+  const selectedHotel =
+    budgetHotels.find((h) => h.id === selectedHotelId) ?? budgetHotels[0] ?? null;
+
+  // Food & Cafes with images, ratings & per-day pricing under Food Budget
+  const perDayFoodBudget = Math.round(foodBudget / activeDays);
+  const foodCafeOptions = useMemo<FoodCafeOption[]>(() => {
+    const basePerPerson = 220;
+    const cityTag = destCity.name;
+    return [
+      {
+        id: "food-1",
+        name: `${cityTag} Heritage Chai & Bakery`,
+        cuisine: "Local Breakfast & Street Cafe",
+        rating: 4.5,
+        dailyPriceInr: Math.round(basePerPerson * travellers * 1.0),
+        imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+      },
+      {
+        id: "food-2",
+        name: `${cityTag} Spice Kitchen & Thali`,
+        cuisine: "Authentic Regional Dining",
+        rating: 4.6,
+        dailyPriceInr: Math.round(350 * travellers),
+        imageUrl: `/cities/${destCity.id}/place-3.jpg`,
+      },
+      {
+        id: "food-3",
+        name: `${cityTag} Courtyard Roastery & Bistro`,
+        cuisine: "Specialty Coffee & All-Day Cafe",
+        rating: 4.7,
+        dailyPriceInr: Math.round(520 * travellers),
+        imageUrl: `/cities/${destCity.id}/place-4.jpg`,
+      },
+    ];
+  }, [destCity.id, destCity.name, travellers]);
+
+  const budgetFoodOptions = useMemo(
+    () => foodCafeOptions.filter((f) => f.dailyPriceInr <= perDayFoodBudget),
+    [foodCafeOptions, perDayFoodBudget]
+  );
+
+  const toggleFoodSelection = (id: string) => {
+    setSelectedFoodIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const validateStep = (targetStep: number): boolean => {
+    setValidationError(null);
+    if (targetStep === 0) {
+      if (!origin || !destination) {
+        setValidationError("Please select both an origin and destination city.");
+        return false;
+      }
+      if (origin === destination) {
+        setValidationError("Origin and destination must be different.");
+        return false;
+      }
+    }
+    if (targetStep === 1) {
+      if (!departureDate || !returnDate) {
+        setValidationError("Please select both departure and return dates.");
+        return false;
+      }
+      if (returnDate <= departureDate) {
+        setValidationError("Return date must be after departure date.");
+        return false;
+      }
+      if (durationDays > 30) {
+        setValidationError("Trip duration cannot exceed 30 days.");
+        return false;
+      }
+    }
+    if (targetStep === 2) {
+      if (!Number.isInteger(travellers) || travellers < 1 || travellers > 50) {
+        setValidationError("Travellers must be between 1 and 50.");
+        return false;
+      }
+    }
+    if (targetStep === 3) {
+      if (!Number.isFinite(totalBudget) || totalBudget <= 0) {
+        setValidationError("Total trip budget must be greater than ₹0.");
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNext = () => {
+    if (validateStep(step)) {
+      setStep((s) => Math.min(steps.length - 1, s + 1));
+    }
+  };
+
+  const toggleInterest = (cat: string) => {
+    setInterests((prev) =>
+      prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+    );
+  };
+
+  const handleAddPlace = (day: number) => {
+    const val = (placeDrafts[day] ?? "").trim();
+    if (!val) return;
+    setDayPlaces((prev) => ({
+      ...prev,
+      [day]: [...(prev[day] ?? []), val],
+    }));
+    setPlaceDrafts((prev) => ({ ...prev, [day]: "" }));
+  };
+
+  const handleRemovePlace = (day: number, idx: number) => {
+    setDayPlaces((prev) => ({
+      ...prev,
+      [day]: (prev[day] ?? []).filter((_, i) => i !== idx),
+    }));
+  };
+
+  const famousPlacesForCity = useMemo(
+    () => CITY_FAMOUS_PLACES[destCity.id] ?? destCity.landmarks,
+    [destCity]
+  );
+
+  const handleAiAutoFillPlaces = () => {
+    const totalDays = Math.max(1, durationDays || 3);
+    const pool = famousPlacesForCity.length > 0 ? famousPlacesForCity : destCity.landmarks;
+    const perDay = Math.max(2, Math.min(3, Math.floor(pool.length / totalDays) || 2));
+    const next: Record<number, string[]> = {};
+    let cursor = 0;
+    for (let day = 1; day <= totalDays; day++) {
+      const picks: string[] = [];
+      for (let k = 0; k < perDay; k++) {
+        const candidate = pool[cursor % pool.length]!;
+        if (!picks.includes(candidate)) {
+          picks.push(candidate);
+        }
+        cursor++;
+      }
+      next[day] = picks;
+    }
+    setDayPlaces(next);
+  };
+
+  const handleDownloadPlan = () => {
+    const payload = {
+      origin,
+      destination,
+      departure_date: departureDate || "TBD",
+      return_date: returnDate || "TBD",
+      travellers,
+      total_budget_inr: totalBudget,
+      budget_breakdown: {
+        travel_mode_budget_inr: travelBudget,
+        hotel_stay_budget_inr: hotelBudget,
+        food_cafes_budget_inr: foodBudget,
+        miscellaneous_budget_inr: miscBudget,
+      },
+      intercity_mode: intercityMode,
+      selected_transport: selectedTransport?.title ?? "TBD",
+      selected_hotel: selectedHotel ? `${selectedHotel.name} (₹${selectedHotel.totalStayInr})` : "To be selected in Command Centre",
+      interests,
+      day_wise_places: dayPlaces,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `travel-genie-${origin.toLowerCase()}-${destination.toLowerCase()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSubmit = () => {
+    if (!validateStep(step) || isSubmitting) return;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("tg_intercity_mode", intercityMode);
+      window.localStorage.setItem("tg_day_places", JSON.stringify(dayPlaces));
+      window.localStorage.setItem("tg_hotel_budget", String(hotelBudget));
+      window.localStorage.setItem("tg_food_budget", String(foodBudget));
+      window.localStorage.setItem("tg_misc_budget", String(miscBudget));
+      if (selectedTransport) {
+        window.localStorage.setItem("tg_selected_transport", JSON.stringify(selectedTransport));
+      }
+      if (selectedHotel) {
+        window.localStorage.setItem("tg_selected_hotel", JSON.stringify(selectedHotel));
+      }
+    }
+    const routeMode =
+      INTERCITY_MODES.find((m) => m.value === intercityMode)?.routeMode ?? "DRIVE";
+    onSubmit({
+      origin,
+      destination,
+      departure_date: departureDate,
+      return_date: returnDate,
+      travellers,
+      interests,
+      budget: totalBudget,
+      currency: "INR",
+      travel_mode: routeMode,
+    });
+  };
+
+  const dayList = Array.from({ length: Math.max(1, durationDays || 3) }, (_, i) => i + 1);
+
+  const ModeIcon =
+    intercityMode === "FLIGHT"
+      ? Plane
+      : intercityMode === "RAIL"
+      ? Train
+      : intercityMode === "BUS"
+      ? Bus
+      : Car;
+
+  return (
+    <div
+      className={`tg-theme-card mx-auto w-full space-y-5 rounded-2xl border border-border bg-surface/95 p-6 text-ink shadow-2xl backdrop-blur-xl transition-all ${
+        step === 3 ? "max-w-4xl" : "max-w-3xl"
+      }`}
+    >
+      {/* Stepper Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
+        {steps.map((label, idx) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => idx < step && setStep(idx)}
+            className="flex items-center gap-1.5 text-left"
+          >
+            <span
+              className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${
+                idx === step
+                  ? "bg-accent text-white"
+                  : idx < step
+                  ? "bg-accent/20 text-accent"
+                  : "bg-surface-muted text-ink-muted"
+              }`}
+            >
+              {idx + 1}
+            </span>
+            <span
+              className={`hidden text-xs font-medium sm:inline ${
+                idx === step ? "text-ink" : "text-ink-muted"
+              }`}
+            >
+              {label}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {validationError && <ErrorState title="Check your input" message={validationError} />}
+      {submitError && <ErrorState title="Could not create trip" message={submitError} />}
+
+      <motion.div
+        key={step}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, ease: "easeOut" }}
+      >
+        {step === 0 && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="wizard-origin" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                {t.origin}
+              </label>
+              <select
+                id="wizard-origin"
+                value={origin}
+                onChange={(e) => setOrigin(e.target.value)}
+                className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm font-medium text-ink focus:border-accent focus:outline-none"
+              >
+                {CITIES.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}, {c.state}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="wizard-dest" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                {t.destination}
+              </label>
+              <select
+                id="wizard-dest"
+                value={destination}
+                onChange={(e) => setDestination(e.target.value)}
+                className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm font-medium text-ink focus:border-accent focus:outline-none"
+              >
+                {CITIES.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}, {c.state}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="wizard-dep" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  Departure Date
+                </label>
+                <input
+                  id="wizard-dep"
+                  type="date"
+                  value={departureDate}
+                  onChange={(e) => setDepartureDate(e.target.value)}
+                  className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="wizard-ret" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                  Return Date
+                </label>
+                <input
+                  id="wizard-ret"
+                  type="date"
+                  value={returnDate}
+                  onChange={(e) => setReturnDate(e.target.value)}
+                  className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+            {durationDays > 0 && (
+              <p className="text-sm font-medium text-accent">
+                Trip duration: {durationDays} {durationDays === 1 ? "day" : "days"}
+              </p>
+            )}
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="flex flex-col gap-1.5 sm:max-w-xs">
+            <label htmlFor="wizard-travellers" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              Number of Travellers
+            </label>
+            <input
+              id="wizard-travellers"
+              type="number"
+              min={1}
+              max={50}
+              value={travellers}
+              onChange={(e) => setTravellers(Number(e.target.value))}
+              className="rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm text-ink focus:border-accent focus:outline-none"
+            />
+          </div>
+        )}
+
+        {/* STEP 4 (index 3): Stacked Budget Spending Planner & Mode Selection */}
+        {step === 3 && (
+          <div className="space-y-6">
+            {/* Top Auto-Calculated Total Budget Banner */}
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent/35 bg-accent/10 p-4">
+              <div className="space-y-1">
+                <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent">
+                  <Wallet className="h-4 w-4" />
+                  Auto-Calculated Total Trip Budget
+                </p>
+                <p className="font-display text-2xl font-bold text-ink">
+                  ₹{totalBudget.toLocaleString("en-IN")} INR
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <span className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-ink">
+                  ₹{Math.round(totalBudget / Math.max(1, travellers)).toLocaleString("en-IN")} / person
+                </span>
+                <span className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-ink">
+                  ₹{Math.round(totalBudget / activeDays).toLocaleString("en-IN")} / day ({activeDays} days)
+                </span>
+              </div>
+            </div>
+
+            {/* CARD 1: Travel Mode Budget + Dropdown + Selectable Transport Cards */}
+            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+                <div className="flex flex-col gap-1.5 sm:w-56">
+                  <label htmlFor="wizard-travel-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    1. Travel Mode Budget (INR)
+                  </label>
+                  <input
+                    id="wizard-travel-budget"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={travelBudget}
+                    onChange={(e) => setTravelBudget(Math.max(0, Number(e.target.value)))}
+                    className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-semibold text-ink focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-1 flex-col gap-1.5 min-w-[220px]">
+                  <label htmlFor="wizard-mode" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    Select Travel Mode
+                  </label>
+                  <select
+                    id="wizard-mode"
+                    value={intercityMode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as IntercityMode;
+                      setIntercityMode(nextMode);
+                    }}
+                    className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink focus:border-accent focus:outline-none"
+                  >
+                    {INTERCITY_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {budgetFittingTransport.length === 0 && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+                  No {intercityMode.toLowerCase()} options fit under ₹{travelBudget.toLocaleString("en-IN")}. Showing available options below — increase Travel Budget or switch to Train/Bus.
+                </p>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                {(budgetFittingTransport.length > 0 ? budgetFittingTransport : transportCards).map((opt) => {
+                  const isSelected = selectedTransport?.id === opt.id;
+                  const fits = opt.priceInr <= travelBudget;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSelectedTransportId(opt.id)}
+                      className={`overflow-hidden rounded-xl border text-left transition-all ${
+                        isSelected
+                          ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                          : "border-border bg-surface hover:border-accent/50"
+                      }`}
+                    >
+                      <div className="relative h-24 w-full overflow-hidden">
+                        <img
+                          src={opt.imageUrl}
+                          alt={opt.title}
+                          className="h-full w-full object-cover"
+                        />
+                        <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-stone-950/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          <ModeIcon className="h-3 w-3 text-emerald-400" />
+                          {opt.mode}
+                        </span>
+                        {isSelected && (
+                          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <Check className="h-3 w-3" />
+                            Selected
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1 p-3 text-xs">
+                        <p className="truncate font-semibold text-ink">{opt.title}</p>
+                        <p className="truncate text-[11px] text-ink-muted">{opt.subtitle}</p>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className={`font-semibold ${fits ? "text-accent" : "text-amber-500"}`}>
+                            ₹{opt.priceInr.toLocaleString("en-IN")}
+                          </span>
+                          <span className="text-[11px] text-ink-muted">{opt.duration}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* CARD 2: Staying Hotel Budget + Selectable Hotel Cards with Images */}
+            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+                <div className="flex flex-col gap-1.5 sm:w-56">
+                  <label htmlFor="wizard-hotel-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    2. Staying Hotel Budget (INR)
+                  </label>
+                  <input
+                    id="wizard-hotel-budget"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={hotelBudget}
+                    onChange={(e) => setHotelBudget(Math.max(0, Number(e.target.value)))}
+                    className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-semibold text-ink focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <p className="flex items-center gap-1.5 text-xs text-ink-muted">
+                  <Hotel className="h-3.5 w-3.5 text-accent" />
+                  Showing stays in {destCity.name} for {nights} night{nights > 1 ? "s" : ""} under ₹{hotelBudget.toLocaleString("en-IN")}
+                </p>
+              </div>
+
+              {budgetHotels.length === 0 ? (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
+                  No stays fit under ₹{hotelBudget.toLocaleString("en-IN")} for {nights} nights. Increase Staying Hotel Budget above ₹{(HOTEL_TEMPLATES[0]!.nightlyInr * nights).toLocaleString("en-IN")}.
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {budgetHotels.map((h) => {
+                    const isSelected = selectedHotel?.id === h.id;
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => setSelectedHotelId(h.id)}
+                        className={`overflow-hidden rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                            : "border-border bg-surface hover:border-accent/50"
+                        }`}
+                      >
+                        <div className="relative h-28 w-full overflow-hidden">
+                          <img
+                            src={h.imageUrl}
+                            alt={h.name}
+                            className="h-full w-full object-cover"
+                          />
+                          {isSelected && (
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+                              <Check className="h-3 w-3" />
+                              Selected
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1 p-3 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold text-ink">{h.name}</p>
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-amber-500">
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                              {h.rating}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-ink-muted">{h.tier}</p>
+                          <p className="pt-1 font-semibold text-accent">
+                            ₹{h.totalStayInr.toLocaleString("en-IN")} total (₹{h.nightlyInr.toLocaleString("en-IN")}/night)
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* CARD 3: Food & Cafes Budget + Selectable Food & Cafe Cards (Images + Ratings + Per-Day Pricing) */}
+            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+                <div className="flex flex-col gap-1.5 sm:w-56">
+                  <label htmlFor="wizard-food-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    3. Food & Cafes Budget (INR)
+                  </label>
+                  <input
+                    id="wizard-food-budget"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={foodBudget}
+                    onChange={(e) => setFoodBudget(Math.max(0, Number(e.target.value)))}
+                    className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-semibold text-ink focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <p className="flex items-center gap-1.5 text-xs font-medium text-accent">
+                  <Utensils className="h-3.5 w-3.5" />
+                  Daily Food Cap: ₹{perDayFoodBudget.toLocaleString("en-IN")}/day ({travellers} pax)
+                </p>
+              </div>
+
+              {budgetFoodOptions.length === 0 ? (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
+                  No cafes fit under ₹{perDayFoodBudget.toLocaleString("en-IN")}/day. Increase Food & Cafes Budget to unlock dining options.
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {budgetFoodOptions.map((f) => {
+                    const isSelected = selectedFoodIds.includes(f.id);
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => toggleFoodSelection(f.id)}
+                        className={`overflow-hidden rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                            : "border-border bg-surface hover:border-accent/50"
+                        }`}
+                      >
+                        <div className="relative h-24 w-full overflow-hidden">
+                          <img
+                            src={f.imageUrl}
+                            alt={f.name}
+                            className="h-full w-full object-cover"
+                          />
+                          {isSelected && (
+                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+                              <Check className="h-3 w-3" />
+                              Saved
+                            </span>
+                          )}
+                        </div>
+                        <div className="space-y-1 p-3 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold text-ink">{f.name}</p>
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-amber-500">
+                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                              {f.rating}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-ink-muted">{f.cuisine}</p>
+                          <p className="pt-1 font-semibold text-accent">
+                            ~₹{f.dailyPriceInr.toLocaleString("en-IN")} / day
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* CARD 4: Miscellaneous Budget */}
+            <div className="space-y-3 rounded-2xl border border-border bg-surface-muted/50 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-col gap-1.5 sm:w-56">
+                  <label htmlFor="wizard-misc-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    4. Miscellaneous Budget (INR)
+                  </label>
+                  <input
+                    id="wizard-misc-budget"
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={miscBudget}
+                    onChange={(e) => setMiscBudget(Math.max(0, Number(e.target.value)))}
+                    className="rounded-lg border border-border bg-surface px-3 py-2 text-sm font-semibold text-ink focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <p className="flex-1 text-xs text-ink-muted">
+                  Covers local Ola cabs, monument entry tickets, shopping, and emergency buffer across {activeDays} days.
+                </p>
+              </div>
+            </div>
+
+            {/* Interests */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Interests tailored for {destCity.name}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {cityTailoredInterests.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => toggleInterest(cat)}
+                    className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                      interests.includes(cat)
+                        ? "bg-accent text-white"
+                        : "border border-border bg-surface-muted text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="space-y-4">
+            <div className="flex flex-col gap-1.5 sm:max-w-xs">
+              <label htmlFor="wizard-hotel-budget-step5" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Hotel Stay Budget (INR)
+              </label>
+              <input
+                id="wizard-hotel-budget-step5"
+                type="number"
+                min={500}
+                value={hotelBudget}
+                onChange={(e) => setHotelBudget(Number(e.target.value))}
+                className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              />
+            </div>
+
+            {budgetHotels.length === 0 ? (
+              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
+                No stays under ₹{hotelBudget.toLocaleString("en-IN")} for {nights} nights. Increase your hotel budget or search live SerpApi hotels in the Command Centre.
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-3">
+                {budgetHotels.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    onClick={() => setSelectedHotelId(h.id)}
+                    className={`overflow-hidden rounded-xl border text-left transition-colors ${
+                      selectedHotel?.id === h.id
+                        ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                        : "border-border bg-surface-muted/70 hover:border-accent/50"
+                    }`}
+                  >
+                    <img src={h.imageUrl} alt={h.name} className="h-24 w-full object-cover" />
+                    <div className="p-3">
+                      <p className="text-xs font-semibold text-ink">{h.name}</p>
+                      <p className="mt-0.5 text-[11px] text-ink-muted">{h.tier}</p>
+                      <p className="mt-2 text-sm font-semibold text-accent">
+                        ₹{h.totalStayInr.toLocaleString("en-IN")} ({nights} nights)
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-ink-muted">
+                Type places day-wise or let AI fill all {Math.max(1, durationDays || 3)} days from {famousPlacesForCity.length} famous {destCity.name} spots.
+              </p>
+              <button
+                type="button"
+                onClick={handleAiAutoFillPlaces}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/25"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {t.aiAutoFill} ({Math.max(1, durationDays || 3)} Days)
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-border bg-surface-muted/50 p-2.5">
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                Top {famousPlacesForCity.length} Famous Places in {destCity.name} (click to add to Day 1 or type below)
+              </p>
+              <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto">
+                {famousPlacesForCity.map((place) => (
+                  <button
+                    key={place}
+                    type="button"
+                    onClick={() =>
+                      setDayPlaces((prev) => {
+                        const targetDay = 1;
+                        const existing = prev[targetDay] ?? [];
+                        if (existing.includes(place)) return prev;
+                        return { ...prev, [targetDay]: [...existing, place] };
+                      })
+                    }
+                    className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:border-accent/50 hover:text-accent"
+                  >
+                    + {place}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="max-h-60 space-y-3 overflow-y-auto pr-1">
+              {dayList.map((day) => (
+                <div key={day} className="space-y-2 rounded-xl border border-border bg-surface-muted/60 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-accent">
+                    Day {day}
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={placeDrafts[day] ?? ""}
+                      onChange={(e) =>
+                        setPlaceDrafts((prev) => ({ ...prev, [day]: e.target.value }))
+                      }
+                      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleAddPlace(day))}
+                      placeholder={`Add a place in ${destCity.name} for Day ${day}...`}
+                      className="flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddPlace(day)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {t.addPlace}
+                    </button>
+                  </div>
+                  {(dayPlaces[day] ?? []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {(dayPlaces[day] ?? []).map((p, idx) => (
+                        <span
+                          key={`${p}-${idx}`}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs text-ink"
+                        >
+                          {p}
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePlace(day, idx)}
+                            aria-label={`Remove ${p}`}
+                            className="text-ink-muted hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {step === 6 && (
+          <div className="space-y-3">
+            <dl className="grid gap-3 rounded-xl border border-border bg-surface-muted/60 p-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-xs text-ink-muted">Route & Selected Transport</dt>
+                <dd className="font-semibold text-ink">
+                  {origin} → {destination} ({selectedTransport?.title ?? intercityMode})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Dates</dt>
+                <dd className="font-semibold text-ink">
+                  {departureDate} to {returnDate} ({durationDays} days)
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Travellers & Total Budget</dt>
+                <dd className="font-semibold text-ink">
+                  {travellers} travellers • ₹{totalBudget.toLocaleString("en-IN")} INR
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-ink-muted">Hotel (≤ ₹{hotelBudget.toLocaleString("en-IN")})</dt>
+                <dd className="font-semibold text-ink">
+                  {selectedHotel ? `${selectedHotel.name} (₹${selectedHotel.totalStayInr.toLocaleString("en-IN")})` : "Flexible / Search Live"}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-ink-muted">Budget Breakdown</dt>
+                <dd className="mt-0.5 text-xs text-ink-muted">
+                  Travel: ₹{travelBudget.toLocaleString("en-IN")} • Hotel: ₹{hotelBudget.toLocaleString("en-IN")} • Food: ₹{foodBudget.toLocaleString("en-IN")} • Misc: ₹{miscBudget.toLocaleString("en-IN")}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-ink-muted">Planned Day-wise Places</dt>
+                <dd className="mt-1 space-y-1 text-xs text-ink-muted">
+                  {dayList.map((d) => (
+                    <div key={d}>
+                      <span className="font-semibold text-accent">Day {d}:</span>{" "}
+                      {(dayPlaces[d] ?? []).length > 0
+                        ? (dayPlaces[d] ?? []).join(", ")
+                        : "AI OR-Tools optimized stops"}
+                    </div>
+                  ))}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </motion.div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+        <Button
+          variant="secondary"
+          onClick={() => setStep((s) => Math.max(0, s - 1))}
+          disabled={step === 0 || isSubmitting}
+        >
+          {t.back}
+        </Button>
+
+        <div className="flex flex-wrap gap-2">
+          {step === steps.length - 1 && (
+            <Button variant="secondary" onClick={handleDownloadPlan} disabled={isSubmitting}>
+              <Download className="h-4 w-4" />
+              {t.downloadPlan}
+            </Button>
+          )}
+          {step < steps.length - 1 ? (
+            <Button variant="primary" onClick={handleNext}>
+              {t.continueBtn}
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={handleSubmit} disabled={isSubmitting}>
+              {isSubmitting ? "Creating Trip..." : t.createTrip}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

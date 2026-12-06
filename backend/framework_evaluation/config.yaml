@@ -1,0 +1,85 @@
+policy:
+  free_tier_only: true
+  default_provider: ollama
+  max_scenarios_per_framework_provider: 5
+  max_preflight_requests_per_model: 3
+  max_parallel_live_requests: 1
+  max_transient_attempts_per_model: 2
+  base_retry_delay_seconds: 1
+  max_retry_after_seconds: 30
+  required_capabilities:
+    - function_calling
+    - structured_output
+
+providers:
+  groq:
+    enabled: true
+    primary_model: "openai/gpt-oss-120b"
+    fallback_models:
+      - "openai/gpt-oss-20b"
+    base_url: "https://api.groq.com/openai/v1"
+    api_key_env: GROQ_API_KEY
+    free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
+    local: false
+    capabilities:
+      function_calling: true
+      structured_output: true
+    model_capabilities:
+      "openai/gpt-oss-120b":
+        function_calling: true
+        structured_output: true
+      "openai/gpt-oss-20b":
+        function_calling: true
+        structured_output: true
+    capability_source: "https://console.groq.com/docs/models"
+    free_tier_documentation: "Public model pages list per-token prices; this key's free-tier eligibility is account-specific and unverified."
+    model_prices:
+      "openai/gpt-oss-120b":
+        input_usd_per_million: "0.33"
+        output_usd_per_million: "0.71"
+      "openai/gpt-oss-20b":
+        input_usd_per_million: "0.17"
+        output_usd_per_million: "0.36"
+
+  gemini:
+    enabled: true
+    primary_model: "gemini-3.8-flash"
+    fallback_models:
+      - "gemini-3.6-flash"
+      - "gemini-3.5-flash-lite"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    api_key_env: GEMINI_API_KEY
+    free_tier_confirmation_env: GEMINI_FREE_TIER_CONFIRMED
+    local: false
+    capabilities:
+      function_calling: true
+      structured_output: true
+    model_capabilities:
+      "gemini-3.8-flash":
+        function_calling: true
+        structured_output: true
+      "gemini-3.6-flash":
+        function_calling: true
+        structured_output: true
+      "gemini-3.5-flash-lite":
+        function_calling: true
+        structured_output: true
+    capability_source: "https://ai.google.dev/gemini-api/docs/models"
+    free_tier_documentation: "Public model documentation lists free-tier availability; this project's access, limits, and billing state are unverified."
+    model_prices: {}
+
+  ollama:
+    enabled: true
+    primary_model: "llama3:latest"
+    fallback_models: []
+    base_url: "http://localhost:11434"
+    api_key_env: null
+    free_tier_confirmation_env: null
+    local: true
+    capabilities:
+      function_calling: preflight
+      structured_output: preflight
+    model_capabilities: {}
+    capability_source: "https://docs.ollama.com/capabilities"
+    free_tier_documentation: "Local inference does not incur provider API charges; local compute costs are not estimated."
+    model_prices: {}

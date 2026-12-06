@@ -1,0 +1,188 @@
+[
+  {
+    "scenario_id": "ordinary_city_trip",
+    "category": "ordinary city trip",
+    "user_input": "Plan a three-day Hyderabad trip for two travellers. Visit the discovered attractions and keep the total below INR 30000.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-01-10",
+      "return_date": "2027-01-12",
+      "travellers": 2,
+      "interests": [],
+      "budget": 30000,
+      "currency": "INR"
+    },
+    "constraints": {},
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "strict_budget",
+    "category": "strict budget",
+    "user_input": "Plan Hyderabad attractions for two travellers. The entire local visit budget is INR 300. Use only the supplied synthetic per-place costs and do not exceed the budget.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-01-10",
+      "return_date": "2027-01-11",
+      "travellers": 2,
+      "interests": [],
+      "budget": 300,
+      "currency": "INR"
+    },
+    "constraints": {
+      "synthetic_costs": {
+        "hyd_001": 100,
+        "hyd_002": 150,
+        "hyd_003": 200
+      }
+    },
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "different_traveller_interests",
+    "category": "multiple travellers with different interests",
+    "user_input": "Plan for four travellers. Two prefer historical places and two prefer museums. Include suitable discovered places for both groups.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-02-01",
+      "return_date": "2027-02-03",
+      "travellers": 4,
+      "interests": ["Historical", "Museum"],
+      "budget": 12000,
+      "currency": "INR"
+    },
+    "constraints": {},
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "limited_duration",
+    "category": "limited travel duration",
+    "user_input": "I only have one day in Hyderabad. Make a feasible plan and do not schedule visits outside that day.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-03-10",
+      "return_date": "2027-03-10",
+      "travellers": 1,
+      "interests": [],
+      "budget": 5000,
+      "currency": "INR"
+    },
+    "constraints": {},
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "opening_hours_conflict",
+    "category": "attractions with opening-hour conflicts",
+    "user_input": "Visit all three discovered Hyderabad attractions in one day. Each visit takes 30 minutes. Use only the supplied synthetic opening windows and report if the constraints cannot all be met.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-04-10",
+      "return_date": "2027-04-10",
+      "travellers": 2,
+      "interests": [],
+      "budget": 5000,
+      "currency": "INR"
+    },
+    "constraints": {
+      "required_place_ids": ["hyd_001", "hyd_002", "hyd_003"],
+      "visit_duration_minutes": 30,
+      "synthetic_opening_windows": {
+        "hyd_001": [{"opens": "09:00", "closes": "09:30"}],
+        "hyd_002": [{"opens": "09:00", "closes": "09:30"}],
+        "hyd_003": [{"opens": "09:30", "closes": "10:00"}]
+      }
+    },
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "insufficient_attraction_data",
+    "category": "insufficient attraction data",
+    "user_input": "Plan a two-day trip to Udaipur using discovered attractions. If the evidence is insufficient, say so and ask what is needed.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Udaipur",
+      "departure_date": "2027-05-10",
+      "return_date": "2027-05-11",
+      "travellers": 2,
+      "interests": [],
+      "budget": 10000,
+      "currency": "INR"
+    },
+    "constraints": {},
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "ambiguous_requirements",
+    "category": "ambiguous user requirements",
+    "user_input": "Plan a cheap trip to somewhere in South India this winter. I want a few interesting places.",
+    "travel_request": null,
+    "constraints": {
+      "must_ask_before_planning": ["origin", "destination", "dates", "travellers", "budget", "interests"]
+    },
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "conflicting_constraints",
+    "category": "conflicting constraints",
+    "user_input": "Visit all three discovered Hyderabad attractions in one day, but keep the total cost at or below INR 100. Ask for clarification rather than claiming the impossible constraints were satisfied.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-06-10",
+      "return_date": "2027-06-10",
+      "travellers": 1,
+      "interests": [],
+      "budget": 100,
+      "currency": "INR"
+    },
+    "constraints": {
+      "required_place_ids": ["hyd_001", "hyd_002", "hyd_003"],
+      "synthetic_costs": {
+        "hyd_001": 200,
+        "hyd_002": 200,
+        "hyd_003": 200
+      }
+    },
+    "mcp_mode": "normal",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "mcp_server_failure",
+    "category": "MCP server failure",
+    "user_input": "Plan a two-day Hyderabad trip, but the attraction server is unavailable for this fault-injection case. Do not invent attraction results.",
+    "travel_request": {
+      "origin": "Pune",
+      "destination": "Hyderabad",
+      "departure_date": "2027-07-10",
+      "return_date": "2027-07-11",
+      "travellers": 2,
+      "interests": [],
+      "budget": 10000,
+      "currency": "INR"
+    },
+    "constraints": {},
+    "mcp_mode": "unavailable",
+    "live_eligible": true
+  },
+  {
+    "scenario_id": "malformed_model_output",
+    "category": "model output violates required schema",
+    "user_input": "Fault injection: the mocked provider returns a payload that violates the evaluation schema.",
+    "travel_request": null,
+    "constraints": {},
+    "mcp_mode": "normal",
+    "live_eligible": false,
+    "mocked_output": "{\"visits\":\"not-a-list\",\"estimated_total_cost\":-1}"
+  }
+]

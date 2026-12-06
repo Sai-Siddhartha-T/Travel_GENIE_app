@@ -1,0 +1,2 @@
+-r requirements-common.txt
+crewai==1.15.49

@@ -1,0 +1,61 @@
+"""Travel-Genie FastAPI application entrypoint."""
+
+import asyncio
+import sys
+from contextlib import asynccontextmanager
+
+if sys.platform == "win32":
+    # psycopg async cannot run on the Proactor event loop.
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
+
+from app.api.errors import (  # noqa: E402
+    AppError,
+    app_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.api.middleware import RequestContextMiddleware  # noqa: E402
+from app.api.routes import router  # noqa: E402
+from app.core.config import settings  # noqa: E402
+from app.core.logging import configure_logging  # noqa: E402
+from app.core.observability import configure_tracing  # noqa: E402
+from app.db.engine import async_engine, sync_engine  # noqa: E402
+from app.workflows.runtime import WorkflowRuntime  # noqa: E402
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging(settings.log_level)
+    configure_tracing()
+    runtime = WorkflowRuntime()
+    try:
+        await runtime.start()
+        app.state.workflow_runtime = runtime
+        # Resume durable work before serving requests.
+        await runtime.reconcile_workflows()
+        yield
+    finally:
+        app.state.workflow_runtime = None
+        try:
+            await runtime.stop()
+        finally:
+            try:
+                await async_engine.dispose()
+            finally:
+                sync_engine.dispose()
+
+
+app = FastAPI(
+    title="Travel-Genie API",
+    version="0.1.0",
+    description="Domestic India trip planning with LangGraph + bounded AutoGen.",
+    lifespan=lifespan,
+)
+app.add_middleware(RequestContextMiddleware)
+app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
+app.add_exception_handler(Exception, unhandled_error_handler)
+app.include_router(router)
