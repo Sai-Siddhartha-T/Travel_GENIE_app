@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import gsap from "gsap";
-import { ArrowRight, Compass, MapPin } from "lucide-react";
+import { ArrowLeft, ArrowRight, Compass, MapPin } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { createTrip } from "../api/trips";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
@@ -14,6 +14,7 @@ import type { TripCreateRequest } from "../types/api";
 
 export function PlanTripPage() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const initialOrigin = searchParams.get("origin") ?? "Pune";
   const initialDestination = searchParams.get("destination") ?? "Hyderabad";
   const [createdTripId, setCreatedTripId] = useState<string | null>(null);
@@ -81,7 +82,7 @@ export function PlanTripPage() {
   return (
     <div className="tg-glass-scope tg-theme-page relative isolate min-h-[calc(100vh-4rem)] w-full overflow-hidden bg-stone-950 text-white">
       {/* Edge-to-edge VFX split backdrop for Origin & Destination */}
-      <div className="absolute inset-0 z-0 grid w-full grid-cols-1 md:grid-cols-2">
+      <div className="pointer-events-none fixed inset-0 top-14 z-0 grid h-[calc(100vh-3.5rem)] w-full grid-cols-1 md:grid-cols-2">
         <div className="relative h-full w-full">
           <CityVfxStage
             key={`plan-origin-${originCity.id}`}
@@ -105,23 +106,40 @@ export function PlanTripPage() {
       {/* Foreground Glass Wizard */}
       <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-6 py-7 sm:px-8">
         <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-stone-950/70 px-3.5 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md">
-            <Compass className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Plan & Launch</span>
-            <span className="text-white/40">|</span>
-            <span className="text-white/75">OR-Tools CP-SAT Optimization</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                navigate(
+                  `/?origin=${encodeURIComponent(originCity.name)}&destination=${encodeURIComponent(destCity.name)}`
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/60 bg-white/30 px-3.5 py-1.5 text-xs font-bold text-slate-950 backdrop-blur-md transition-colors hover:bg-white/45"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-stone-950/70 px-3.5 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md">
+              <Compass className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Plan & Launch</span>
+              <span className="text-white/40">|</span>
+              <span className="text-white/75">OR-Tools CP-SAT Optimization</span>
+            </div>
           </div>
         </div>
 
         <div className="pointer-events-auto my-auto space-y-5 py-6 pb-48 md:pb-52">
           {createdTripId ? (
-            <div className="mx-auto max-w-2xl rounded-2xl border border-white/15 bg-stone-950/85 p-6 shadow-2xl backdrop-blur-xl">
+            <div className="tg-glass-card mx-auto max-w-2xl rounded-2xl border border-white/60 bg-white/25 p-6 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
               <WorkflowProgress tripId={createdTripId} />
             </div>
           ) : (
             <>
-              <div ref={headerRef} className="mx-auto max-w-2xl space-y-2 text-center sm:text-left">
-                <div className="plan-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-semibold uppercase tracking-widest text-emerald-400 sm:justify-start">
+              <div
+                ref={headerRef}
+                className="tg-glass-card mx-auto max-w-3xl space-y-2 rounded-2xl border border-white/60 bg-white/25 px-6 py-4 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md sm:text-left"
+              >
+                <div className="plan-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900 sm:justify-start">
                   <MapPin className="h-3.5 w-3.5" />
                   <span>
                     {originCity.name}, {originCity.state}
@@ -131,10 +149,10 @@ export function PlanTripPage() {
                     {destCity.name}, {destCity.state}
                   </span>
                 </div>
-                <h1 className="plan-stagger font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                <h1 className="plan-stagger font-display text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
                   {t.planYourTrip}: {originCity.name} to {destCity.name}
                 </h1>
-                <p className="plan-stagger text-sm text-white/80">
+                <p className="plan-stagger text-sm font-medium leading-relaxed text-slate-950">
                   {t.planSubtitle}
                 </p>
               </div>

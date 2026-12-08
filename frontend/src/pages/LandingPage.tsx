@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import gsap from "gsap";
 import { ArrowLeftRight, ArrowRight, Compass, Layers, MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "../components/ui/Button";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES, TRAVEL_CATEGORIES, getCityFamousPlaces } from "../features/destinations/data/cities";
@@ -13,6 +13,7 @@ import { useI18n } from "../i18n/translations";
 
 export function LandingPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     origin,
     destination,
@@ -22,6 +23,23 @@ export function LandingPage() {
     selectDestination,
     swapCities,
   } = useCitySelection();
+
+  useEffect(() => {
+    const qOrigin = searchParams.get("origin");
+    const qDest = searchParams.get("destination");
+    if (qOrigin) {
+      const matchOrigin = CITIES.find(
+        (c) => c.name.toLowerCase() === qOrigin.toLowerCase() || c.id.toLowerCase() === qOrigin.toLowerCase()
+      );
+      if (matchOrigin) selectOrigin(matchOrigin.id);
+    }
+    if (qDest) {
+      const matchDest = CITIES.find(
+        (c) => c.name.toLowerCase() === qDest.toLowerCase() || c.id.toLowerCase() === qDest.toLowerCase()
+      );
+      if (matchDest) selectDestination(matchDest.id);
+    }
+  }, [searchParams, selectOrigin, selectDestination]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -140,8 +158,8 @@ export function LandingPage() {
           ref={heroContentRef}
           className={`pointer-events-auto my-auto space-y-6 py-6 ${destination ? "pb-48 md:pb-52" : ""}`}
         >
-          <div className="max-w-3xl space-y-3">
-            <div className="hero-stagger flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-widest text-emerald-400">
+          <div className="tg-glass-card max-w-3xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
+            <div className="hero-stagger flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
               <MapPin className="h-3.5 w-3.5" />
               <span>
                 {origin.name}, {origin.state}
@@ -155,15 +173,15 @@ export function LandingPage() {
                 </>
               )}
             </div>
-            <h1 className="hero-stagger font-display text-4xl font-semibold tracking-tight text-white drop-shadow-sm sm:text-6xl">
+            <h1 className="hero-stagger font-display text-4xl font-bold tracking-tight text-slate-950 sm:text-5xl">
               {destination ? `${origin.name} to ${destination.name}` : `${origin.name} — Travel Operating System`}
             </h1>
-            <p className="hero-stagger max-w-2xl text-sm leading-relaxed text-white/85 sm:text-base">
+            <p className="hero-stagger max-w-2xl text-sm font-medium leading-relaxed text-slate-950 sm:text-base">
               {destination ? destination.description : origin.description}
             </p>
-            <p className="hero-stagger text-xs text-white/70">
+            <p className="hero-stagger text-xs font-medium text-slate-950">
               {(destination ?? origin).visualTheme}
-              <span className="px-2 text-white/35">•</span>
+              <span className="px-2 text-slate-700">•</span>
               {(destination ?? origin).languages.join(" · ")}
             </p>
 
@@ -202,12 +220,12 @@ export function LandingPage() {
           </div>
 
           {/* Floating Glass Command Bar */}
-          <div className="rounded-2xl border border-white/15 bg-stone-950/80 p-4 shadow-2xl backdrop-blur-xl">
+          <div className="tg-glass-card rounded-2xl border border-white/60 bg-white/20 p-4 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
             <div className="grid gap-3 md:grid-cols-[1fr_auto_1fr_auto] md:items-end">
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="os-origin"
-                  className="text-[11px] font-semibold uppercase tracking-wider text-white/65"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
                 >
                   {t.origin}
                 </label>
@@ -215,7 +233,7 @@ export function LandingPage() {
                   id="os-origin"
                   value={originId}
                   onChange={(e) => selectOrigin(e.target.value)}
-                  className="rounded-lg border border-white/15 bg-stone-900/95 px-3 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
+                  className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
                 >
                   {CITIES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -230,7 +248,7 @@ export function LandingPage() {
                 onClick={swapCities}
                 disabled={!destinationId}
                 aria-label="Swap origin and destination"
-                className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-lg border border-white/20 bg-stone-800/90 text-white transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-lg border border-white/60 bg-white/80 text-slate-900 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ArrowLeftRight className="h-4 w-4" />
               </button>
@@ -238,7 +256,7 @@ export function LandingPage() {
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="os-dest"
-                  className="text-[11px] font-semibold uppercase tracking-wider text-white/65"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
                 >
                   {t.destination}
                 </label>
@@ -246,7 +264,7 @@ export function LandingPage() {
                   id="os-dest"
                   value={destinationId ?? ""}
                   onChange={(e) => selectDestination(e.target.value || null)}
-                  className="rounded-lg border border-white/15 bg-stone-900/95 px-3 py-2.5 text-sm font-medium text-white focus:border-emerald-400 focus:outline-none"
+                  className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
                 >
                   <option value="">Select destination...</option>
                   {CITIES.filter((c) => c.id !== originId).map((c) => (
@@ -275,7 +293,7 @@ export function LandingPage() {
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
-                className="space-y-4 rounded-2xl border border-white/15 bg-stone-950/90 p-5 backdrop-blur-xl"
+                className="tg-glass-card space-y-4 rounded-2xl border border-white/60 bg-white/20 p-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md"
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative max-w-sm flex-1">

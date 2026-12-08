@@ -81,10 +81,10 @@ export function DailyItineraryPanel({
     <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
         <div>
-          <h2 className="font-display text-base font-semibold text-ink">
+          <h2 className="font-display text-lg font-semibold text-ink">
             Day-by-Day Itinerary & Opening Hours
           </h2>
-          <p className="text-xs text-ink-muted">
+          <p className="text-sm text-ink-muted">
             Select a day to view scheduled stops, opening & closing hours, and travel time between places.
           </p>
         </div>
@@ -187,8 +187,8 @@ export function DailyItineraryPanel({
                   )}
                 </div>
 
-                <div className="space-y-1 border-t border-white/10 pt-2 text-[11px]">
-                  <div className="flex items-center gap-1.5 text-emerald-300">
+                <div className="space-y-1.5 border-t border-border pt-2.5 text-xs">
+                  <div className="flex items-center gap-1.5 font-medium text-accent">
                     <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                     <span>Open: {hoursLabel}</span>
                   </div>

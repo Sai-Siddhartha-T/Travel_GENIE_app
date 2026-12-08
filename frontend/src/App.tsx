@@ -25,7 +25,11 @@ export function App() {
             <Route element={<AppShell />}>
               <Route path="/" element={<LandingPage />} />
               <Route path="/plan" element={<PlanTripPage />} />
-              <Route path="/trips/:tripId" element={<CommandCentrePage />} />
+              <Route path="/trips/:tripId" element={<CommandCentrePage section="itinerary" />} />
+              <Route path="/trips/:tripId/itinerary" element={<CommandCentrePage section="itinerary" />} />
+              <Route path="/trips/:tripId/mobility" element={<CommandCentrePage section="mobility" />} />
+              <Route path="/trips/:tripId/routes" element={<CommandCentrePage section="routes" />} />
+              <Route path="/trips/:tripId/assistant" element={<CommandCentrePage section="assistant" />} />
               <Route path="/trips/:tripId/approvals" element={<ApprovalsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

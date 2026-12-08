@@ -46,7 +46,8 @@ export async function apiFetch<T>(
   if (!res.ok) {
     let body: ErrorBody | undefined;
     try {
-      body = (await res.json()) as ErrorBody;
+      const payload = await res.json();
+      body = payload?.error ?? payload;
     } catch {
       body = undefined;
     }

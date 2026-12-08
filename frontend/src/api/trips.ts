@@ -36,10 +36,11 @@ export async function getTripItinerary(tripId: string): Promise<ItineraryRespons
 }
 
 export async function submitDecision(
+  workflowId: string,
   tripId: string,
   payload: DecisionRequest
 ): Promise<DecisionResponse> {
-  return apiFetch<DecisionResponse>(`/api/trips/${tripId}/decision`, {
+  return apiFetch<DecisionResponse>(`/api/workflows/${workflowId}/decisions`, {
     method: "POST",
     tripId,
     body: JSON.stringify(payload),
@@ -137,4 +138,258 @@ export async function searchIndiaFlights(
     passengers: String(passengers),
   });
   return apiFetch(`/api/flights/search?${qs.toString()}`, { method: "GET" });
+}
+
+export interface CatalogTravelModeItem {
+  id: string;
+  mode_type: "FLIGHT" | "RAIL" | "BUS";
+  origin_city: string;
+  destination_city: string;
+  provider_name: string;
+  service_code: string;
+  tier: "budget" | "standard" | "premium" | "luxury";
+  cabin_class: string;
+  departure_time: string;
+  arrival_time: string;
+  duration_label: string;
+  price_inr: number;
+  amenities: string[];
+  image_url: string;
+}
+
+export interface CatalogHotelItem {
+  id: string;
+  city_id: string;
+  city_name: string;
+  hotel_name: string;
+  tier: "budget" | "standard" | "premium" | "luxury";
+  star_rating: number;
+  nightly_inr: number;
+  neighbourhood: string;
+  amenities: string[];
+  description: string;
+  image_url: string;
+}
+
+export interface CatalogFoodItem {
+  id: string;
+  city_id: string;
+  city_name: string;
+  name: string;
+  category: string;
+  signature_dish: string;
+  avg_cost_for_two_inr: number;
+  rating: number;
+  review_count?: number;
+  price_tier?: string;
+  neighbourhood: string;
+  image_url: string;
+  source_url: string;
+}
+
+export interface TravellerFormDetails {
+  full_name: string;
+  age: number;
+  gender: string;
+  id_type: string;
+  id_number: string;
+  phone: string;
+  email: string;
+  seat_preference: string;
+  meal_preference: string;
+  room_preference: string;
+  check_in_time: string;
+  special_requests: string;
+  origin?: string;
+  destination?: string;
+  cabin_class?: string;
+  departure_time?: string;
+  arrival_time?: string;
+}
+
+export interface BookingFormRecord {
+  id: string;
+  trip_id: string;
+  travel_mode_id: string;
+  travel_mode_type: string;
+  provider_name: string;
+  service_code: string;
+  travel_price_inr: number;
+  hotel_id: string;
+  hotel_name: string;
+  hotel_nightly_inr: number;
+  nights: number;
+  total_amount_inr: number;
+  traveller_details: TravellerFormDetails;
+  status: string;
+}
+
+export interface BookingTicketRecord {
+  id: string;
+  trip_id: string;
+  form_id: string;
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  payment_status: string;
+  amount_paise: number;
+  currency: string;
+  travel_pnr: string;
+  travel_ticket: Record<string, unknown>;
+  hotel_confirmation_code: string;
+  hotel_voucher: Record<string, unknown>;
+  provider_execution_mode: string;
+  created_at: string;
+}
+
+export async function getCatalogTravelModes(
+  origin: string,
+  destination: string,
+  modeType?: string,
+  maxBudget?: number
+): Promise<{ origin: string; destination: string; items: CatalogTravelModeItem[] }> {
+  const qs = new URLSearchParams({ origin, destination });
+  if (modeType) qs.set("mode_type", modeType);
+  if (maxBudget && maxBudget > 0) qs.set("max_budget", String(maxBudget));
+  return apiFetch(`/api/v1/catalog/travel-modes?${qs.toString()}`, { method: "GET" });
+}
+
+export async function getCatalogHotels(
+  city: string,
+  maxBudget?: number
+): Promise<{ city: string; items: CatalogHotelItem[] }> {
+  const qs = new URLSearchParams({ city });
+  if (maxBudget && maxBudget > 0) qs.set("max_budget", String(maxBudget));
+  return apiFetch(`/api/v1/catalog/hotels?${qs.toString()}`, { method: "GET" });
+}
+
+export async function getCatalogFood(
+  city: string
+): Promise<{ city: string; items: CatalogFoodItem[] }> {
+  const qs = new URLSearchParams({ city });
+  return apiFetch(`/api/v1/catalog/food?${qs.toString()}`, { method: "GET" });
+}
+
+export interface OfficialAirlineFlightItem {
+  airline: string;
+  carrier_code: string;
+  flight_number: string;
+  origin: string;
+  destination: string;
+  origin_iata: string;
+  destination_iata: string;
+  travel_date: string;
+  departure_time: string;
+  arrival_time: string;
+  duration_label: string;
+  stops: number;
+  fare_per_pax_inr: number;
+  total_fare_inr: number;
+  official_booking_url: string;
+  source: string;
+}
+
+export async function getOfficialIndianFlights(
+  origin: string,
+  destination: string,
+  travelDate: string,
+  passengers = 1
+): Promise<{ origin: string; destination: string; items: OfficialAirlineFlightItem[] }> {
+  const qs = new URLSearchParams({
+    origin,
+    destination,
+    travel_date: travelDate,
+    passengers: String(passengers),
+  });
+  return apiFetch(`/api/v1/flights/official?${qs.toString()}`, { method: "GET" });
+}
+
+export interface NearbyGpsFoodItem {
+  id: string;
+  name: string;
+  category: string;
+  source: string;
+  distance_km: number;
+  address: string;
+  estimated_daily_inr: number | null;
+  maps_url: string;
+}
+
+export async function getNearbyGpsFood(
+  lat: number,
+  lng: number,
+  maxBudget: number,
+  travellers = 1
+): Promise<{
+  lat: number;
+  lng: number;
+  max_budget: number;
+  source: string;
+  items: NearbyGpsFoodItem[];
+}> {
+  const qs = new URLSearchParams({
+    lat: String(lat),
+    lng: String(lng),
+    max_budget: String(maxBudget),
+    travellers: String(travellers),
+  });
+  return apiFetch(`/api/v1/catalog/food/nearby?${qs.toString()}`, { method: "GET" });
+}
+
+export async function getTripBookingStatus(
+  tripId: string
+): Promise<{ form: BookingFormRecord | null; ticket: BookingTicketRecord | null }> {
+  return apiFetch(`/api/v1/trips/${tripId}/booking-status`, { method: "GET" });
+}
+
+export async function saveTripBookingForm(
+  tripId: string,
+  payload: {
+    travel_mode_id: string;
+    travel_mode_type: string;
+    provider_name: string;
+    service_code: string;
+    travel_price_inr: number;
+    hotel_id: string;
+    hotel_name: string;
+    hotel_nightly_inr: number;
+    nights: number;
+    traveller_details: TravellerFormDetails;
+  }
+): Promise<{ form: BookingFormRecord }> {
+  return apiFetch(`/api/v1/trips/${tripId}/booking-form`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createTripRazorpayOrder(tripId: string): Promise<{
+  order_id: string;
+  key_id: string;
+  amount_paise: number;
+  amount_inr: number;
+  currency: string;
+  mode: string;
+  razorpay_source: string;
+  form: BookingFormRecord;
+}> {
+  return apiFetch(`/api/v1/trips/${tripId}/razorpay/create-order`, {
+    method: "POST",
+  });
+}
+
+export async function completeTripRazorpayPayment(
+  tripId: string,
+  payload: {
+    order_id: string;
+    payment_method: string;
+    origin: string;
+    destination: string;
+    departure_date: string;
+    return_date: string;
+  }
+): Promise<{ status: string; ticket: BookingTicketRecord; form: BookingFormRecord }> {
+  return apiFetch(`/api/v1/trips/${tripId}/razorpay/complete-payment`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

@@ -1,7 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { Calendar, CheckCircle2, Download, MessageSquare, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  Calendar,
+  CalendarDays,
+  CheckCircle2,
+  Compass,
+  Download,
+  MessageSquare,
+  Plane,
+  Users,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
 import {
   getTrip,
   getTripItinerary,
@@ -30,8 +40,17 @@ const TERMINAL_STATES = new Set([
   "no_attractions",
 ]);
 
-export function CommandCentrePage() {
+export type TripSection = "itinerary" | "mobility" | "routes" | "assistant";
+
+export function CommandCentrePage({ section = "itinerary" }: { section?: TripSection }) {
   const { tripId = "" } = useParams<{ tripId: string }>();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (tripId && typeof window !== "undefined") {
+      window.localStorage.setItem("tg_last_trip_id", tripId);
+    }
+  }, [tripId]);
   const [selectedDay, setSelectedDay] = useState(1);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [originHero, setOriginHero] = useState<string | null>(null);
@@ -78,7 +97,7 @@ export function CommandCentrePage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const outboundFlightsQuery = useQuery({
+  useQuery({
     queryKey: ["india-flights-outbound", trip?.trip_id, trip?.origin, trip?.destination, trip?.departure_date],
     queryFn: () =>
       searchIndiaFlights(trip!.origin, trip!.destination, trip!.departure_date, trip!.travellers),
@@ -86,13 +105,14 @@ export function CommandCentrePage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const returnFlightsQuery = useQuery({
+  useQuery({
     queryKey: ["india-flights-return", trip?.trip_id, trip?.destination, trip?.origin, trip?.return_date],
     queryFn: () =>
       searchIndiaFlights(trip!.destination, trip!.origin, trip!.return_date, trip!.travellers),
     enabled: Boolean(tripId && trip),
     staleTime: 5 * 60 * 1000,
   });
+
   const originCity = useMemo(
     () =>
       CITIES.find((c) => c.name.toLowerCase() === (trip?.origin ?? "Pune").toLowerCase()) ??
@@ -124,7 +144,7 @@ export function CommandCentrePage() {
 
   if (tripQuery.isLoading) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-white">
+      <div className="tg-glass-scope tg-theme-page min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-ink">
         <LoadingState message="Loading Travel Command Centre..." />
       </div>
     );
@@ -133,7 +153,7 @@ export function CommandCentrePage() {
   if (tripQuery.error) {
     const isUnauth = tripQuery.error.message.toLowerCase().includes("unauthorized");
     return (
-      <div className="tg-theme-page min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-white">
+      <div className="tg-glass-scope tg-theme-page min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-ink">
         <div className="mx-auto max-w-xl space-y-4">
           <ErrorState
             title="Unable to load trip"
@@ -155,7 +175,7 @@ export function CommandCentrePage() {
 
   if (!trip) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-white">
+      <div className="tg-glass-scope tg-theme-page min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-ink">
         <EmptyState title="Trip not found" description="No trip data was returned." />
       </div>
     );
@@ -197,10 +217,42 @@ export function CommandCentrePage() {
     ) + 1
   );
 
+  const sectionTabs: Array<{
+    id: TripSection;
+    to: string;
+    label: string;
+    icon: typeof CalendarDays;
+  }> = [
+    {
+      id: "itinerary",
+      to: `/trips/${tripId}/itinerary`,
+      label: "Day-by-Day Itinerary",
+      icon: CalendarDays,
+    },
+    {
+      id: "mobility",
+      to: `/trips/${tripId}/mobility`,
+      label: "Travel Mobility, Hotels & Ola",
+      icon: Plane,
+    },
+    {
+      id: "routes",
+      to: `/trips/${tripId}/routes`,
+      label: "Route Planner & Insights",
+      icon: Compass,
+    },
+    {
+      id: "assistant",
+      to: `/trips/${tripId}/assistant`,
+      label: "AI Assistant & History",
+      icon: MessageSquare,
+    },
+  ];
+
   return (
-    <div className="tg-glass-scope relative isolate min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-stone-950">
+    <div className="tg-glass-scope tg-theme-page relative isolate min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-stone-950 text-ink">
       {/* Edge-to-edge split-screen VFX city backdrop matching Discover OS & Plan */}
-      <div className="pointer-events-none fixed inset-0 top-16 z-0 grid w-full grid-cols-1 opacity-45 md:grid-cols-2">
+      <div className="pointer-events-none fixed inset-0 top-14 z-0 grid w-full grid-cols-1 opacity-90 md:grid-cols-2">
         <div className="relative h-full w-full">
           <CityVfxStage
             city={originCity}
@@ -220,132 +272,175 @@ export function CommandCentrePage() {
       </div>
 
       <div className="relative z-10 mx-auto max-w-7xl space-y-6 px-4 py-7 sm:px-6 lg:px-8">
-      <div className="flex flex-col gap-4 rounded-2xl border border-white/15 bg-stone-950/85 p-5 text-white shadow-2xl backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-2xl font-semibold text-white">
-              {trip.origin} → {trip.destination}
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-white/75">
-            <span className="inline-flex items-center gap-1">
-              <Calendar className="h-3.5 w-3.5 text-emerald-400" />
-              {trip.departure_date} to {trip.return_date} ({totalDays} days)
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Users className="h-3.5 w-3.5 text-emerald-400" />
-              {trip.travellers} travellers
-            </span>
-          </div>
-        </div>
+        {/* Trip Summary Header + 4-Page Workspace Navigation */}
+        <div className="tg-glass-card space-y-4 rounded-2xl border border-white/60 bg-white/20 p-6 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-2xl font-bold text-ink sm:text-3xl">
+                {trip.origin} → {trip.destination}
+              </h1>
+              <div className="flex flex-wrap items-center gap-4 text-sm text-ink-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <Calendar className="h-4 w-4 text-accent" />
+                  {trip.departure_date} to {trip.return_date} ({totalDays} days)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="h-4 w-4 text-accent" />
+                  {trip.travellers} travellers
+                </span>
+              </div>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              document.getElementById("travel-assistant-section")?.scrollIntoView({ behavior: "smooth" })
-            }
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const order: TripSection[] = ["itinerary", "mobility", "routes", "assistant"];
+                  const idx = order.indexOf(section);
+                  if (idx > 0) {
+                    navigate(`/trips/${tripId}/${order[idx - 1]}`);
+                  } else {
+                    navigate(
+                      `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                    );
+                  }
+                }}
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const blob = new Blob(
+                    [JSON.stringify({ trip, proposal }, null, 2)],
+                    { type: "application/json" }
+                  );
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `itinerary-${trip.origin.toLowerCase()}-${trip.destination.toLowerCase()}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="h-4 w-4" />
+                Download
+              </Button>
+              <Link to={`/trips/${tripId}/approvals`}>
+                <Button variant="primary" size="sm">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Approve & Finalize
+                </Button>
+              </Link>
+            </div>
+          </div>
+
+          {/* 4 Separate Pages Navigation Bar */}
+          <nav
+            aria-label="Trip workspace pages"
+            className="flex flex-wrap gap-2 border-t border-border pt-4"
           >
-            <MessageSquare className="h-4 w-4" />
-            AI Assistant
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              const blob = new Blob(
-                [JSON.stringify({ trip, proposal }, null, 2)],
-                { type: "application/json" }
+            {sectionTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = section === tab.id;
+              return (
+                <NavLink
+                  key={tab.id}
+                  to={tab.to}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all ${
+                    isActive
+                      ? "bg-accent text-white shadow-md"
+                      : "border border-border bg-surface-muted/70 text-ink hover:border-accent/60 hover:text-accent"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {tab.label}
+                </NavLink>
               );
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `itinerary-${trip.origin.toLowerCase()}-${trip.destination.toLowerCase()}.json`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
-          >
-            <Download className="h-4 w-4" />
-            Download
-          </Button>
-          <Link to={`/trips/${tripId}/approvals`}>
-            <Button variant="primary" size="sm">
-              <CheckCircle2 className="h-4 w-4" />
-              Approve & Finalize
-            </Button>
-          </Link>
+            })}
+          </nav>
         </div>
-      </div>
 
-      <MobilityAndBookingDock
-        trip={trip}
-        proposal={proposal}
-        transportOptions={transportQuery.data?.ranked_options}
-        hotels={hotelsQuery.data}
-        restaurants={restaurantsQuery.data}
-        isFetchingTransport={transportQuery.isFetching}
-        isFetchingHotels={hotelsQuery.isFetching}
-        isFetchingRestaurants={restaurantsQuery.isFetching}
-        onRefreshTransport={() => void transportQuery.refetch()}
-        onRefreshHotels={() => void hotelsQuery.refetch()}
-        onRefreshRestaurants={() => void restaurantsQuery.refetch()}
-      />
-
-      {visits.length === 0 ? (
-        <EmptyState
-          title="Itinerary not ready yet"
-          description={`Current workflow status: ${trip.workflow.workflow_status}.`}
-        />
-      ) : (
-        <>
-          <DailyItineraryPanel
-            visits={visits}
-            routes={proposal?.routes}
-            totalDays={totalDays}
-            selectedDay={selectedDay}
-            onSelectDay={handleSelectDay}
-            selectedPlaceId={selectedVisit?.place_id ?? null}
-            onSelectPlace={setSelectedPlaceId}
+        {/* PAGE 1: Travel Mobility, Flights, Railways, Hotels & Ola Cabs */}
+        {section === "mobility" && (
+          <MobilityAndBookingDock
+            trip={trip}
+            proposal={proposal}
+            transportOptions={transportQuery.data?.ranked_options}
+            hotels={hotelsQuery.data}
+            restaurants={restaurantsQuery.data}
+            isFetchingTransport={transportQuery.isFetching}
+            isFetchingHotels={hotelsQuery.isFetching}
+            isFetchingRestaurants={restaurantsQuery.isFetching}
+            onRefreshTransport={() => void transportQuery.refetch()}
+            onRefreshHotels={() => void hotelsQuery.refetch()}
+            onRefreshRestaurants={() => void restaurantsQuery.refetch()}
           />
+        )}
 
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-7">
-              <ItineraryMap
+        {/* PAGE 2: Day-by-Day Itinerary + Interactive Map + Day-Wise Location Card */}
+        {section === "itinerary" && (
+          visits.length === 0 ? (
+            <EmptyState
+              title="Itinerary not ready yet"
+              description={`Current workflow status: ${trip.workflow.workflow_status}.`}
+            />
+          ) : (
+            <>
+              <DailyItineraryPanel
                 visits={visits}
+                routes={proposal?.routes}
+                totalDays={totalDays}
+                selectedDay={selectedDay}
+                onSelectDay={handleSelectDay}
                 selectedPlaceId={selectedVisit?.place_id ?? null}
                 onSelectPlace={setSelectedPlaceId}
-                hotel={proposal?.hotel}
               />
-            </div>
 
-            <div className="lg:col-span-5">
-              <AttractionDetailPanel
-                visit={selectedVisit}
-                fallbackDayPlace={fallbackDayPlace}
-              />
-            </div>
-          </div>
+              <div className="grid gap-6 lg:grid-cols-12">
+                <div className="lg:col-span-7">
+                  <ItineraryMap
+                    visits={visits}
+                    selectedPlaceId={selectedVisit?.place_id ?? null}
+                    onSelectPlace={setSelectedPlaceId}
+                    hotel={proposal?.hotel}
+                  />
+                </div>
 
+                <div className="lg:col-span-5">
+                  <AttractionDetailPanel
+                    visit={selectedVisit}
+                    fallbackDayPlace={fallbackDayPlace}
+                  />
+                </div>
+              </div>
+            </>
+          )
+        )}
+
+        {/* PAGE 3: Smart Trip Insights & Route Planner */}
+        {section === "routes" && (
           <DecisionIntelligencePanel
             proposal={proposal}
-            hotels={hotelsQuery.data ?? []}
-            outboundFlights={outboundFlightsQuery.data?.flights ?? []}
-            returnFlights={returnFlightsQuery.data?.flights ?? []}
             restaurants={restaurantsQuery.data ?? []}
             origin={trip.origin}
             destination={trip.destination}
             onSelectPlace={setSelectedPlaceId}
           />
-        </>
-      )}
+        )}
 
-      <AssistantPanel
-        trip={trip}
-        proposal={proposal}
-        onSelectDay={setSelectedDay}
-        onSelectPlace={setSelectedPlaceId}
-      />
+        {/* PAGE 4: AI Assistant & History */}
+        {section === "assistant" && (
+          <AssistantPanel
+            trip={trip}
+            proposal={proposal}
+            onSelectDay={setSelectedDay}
+            onSelectPlace={setSelectedPlaceId}
+          />
+        )}
       </div>
     </div>
   );

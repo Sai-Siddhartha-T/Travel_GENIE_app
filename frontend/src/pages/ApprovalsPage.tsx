@@ -1,20 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, ShieldAlert, XCircle } from "lucide-react";
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { ArrowLeft, CheckCircle2, Pencil, ShieldAlert } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { getTrip, getTripItinerary, submitDecision } from "../api/trips";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/StatusStates";
-import { BudgetPanel } from "../features/itinerary/components/BudgetPanel";
+import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
+import { CITIES } from "../features/destinations/data/cities";
+import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
+import { SupplierHotelSearch } from "../features/approvals/components/SupplierHotelSearch";
+import { BookingExecutionSection } from "../features/approvals/components/BookingExecutionSection";
 import { ProvenanceBadge } from "../features/itinerary/components/ProvenanceBadge";
 
 export function ApprovalsPage() {
   const { tripId = "" } = useParams<{ tripId: string }>();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState("");
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const [executionLaunched, setExecutionLaunched] = useState(false);
+  const [originHero, setOriginHero] = useState<string | null>(null);
+  const [destHero, setDestHero] = useState<string | null>(null);
 
   const tripQuery = useQuery({
     queryKey: ["trip", tripId],
@@ -30,17 +38,21 @@ export function ApprovalsPage() {
 
   const decisionMutation = useMutation({
     mutationFn: (decision: "approve" | "reject") => {
+      const workflowId = tripQuery.data?.workflow?.workflow_id ?? "";
       const version = itineraryQuery.data?.current_version ?? 0;
       const hash = itineraryQuery.data?.content_hash ?? "";
-      return submitDecision(tripId, {
+      return submitDecision(workflowId, tripId, {
         itinerary_version: version,
         content_hash: hash,
         decision,
         feedback: feedback.trim(),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, decision) => {
       setConfirmApprove(false);
+      if (decision === "approve") {
+        setExecutionLaunched(true);
+      }
       await queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
       await queryClient.invalidateQueries({ queryKey: ["trip-itinerary", tripId] });
     },
@@ -52,17 +64,54 @@ export function ApprovalsPage() {
     },
   });
 
-  if (tripQuery.isLoading || itineraryQuery.isLoading) {
-    return <LoadingState message="Loading HITL Approval Centre..." />;
-  }
-
-  if (tripQuery.error) {
-    return <ErrorState title="Unable to load trip" message={tripQuery.error.message} />;
-  }
-
   const trip = tripQuery.data;
   const itinerary = itineraryQuery.data;
   const proposal = itinerary?.proposal;
+
+  const originCity = useMemo(
+    () =>
+      CITIES.find((c) => c.name.toLowerCase() === (trip?.origin ?? "Pune").toLowerCase()) ??
+      CITIES[0]!,
+    [trip?.origin]
+  );
+  const destCity = useMemo(
+    () =>
+      CITIES.find((c) => c.name.toLowerCase() === (trip?.destination ?? "Hyderabad").toLowerCase()) ??
+      CITIES[1]!,
+    [trip?.destination]
+  );
+
+  useEffect(() => {
+    let active = true;
+    loadCityHeroImage(originCity.id).then((u) => active && setOriginHero(u));
+    return () => {
+      active = false;
+    };
+  }, [originCity.id]);
+
+  useEffect(() => {
+    let active = true;
+    loadCityHeroImage(destCity.id).then((u) => active && setDestHero(u));
+    return () => {
+      active = false;
+    };
+  }, [destCity.id]);
+
+  if (tripQuery.isLoading || itineraryQuery.isLoading) {
+    return (
+      <div className="tg-glass-scope min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-white">
+        <LoadingState message="Loading Approval Centre..." />
+      </div>
+    );
+  }
+
+  if (tripQuery.error) {
+    return (
+      <div className="tg-glass-scope min-h-[calc(100vh-4rem)] bg-stone-950 p-8 text-white">
+        <ErrorState title="Unable to load trip" message={tripQuery.error.message} />
+      </div>
+    );
+  }
 
   if (!trip || !itinerary || !proposal) {
     return (
@@ -77,8 +126,19 @@ export function ApprovalsPage() {
   const hasHash = Boolean(itinerary.content_hash && itinerary.current_version > 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="tg-glass-scope tg-theme-page relative isolate min-h-[calc(100vh-4rem)] w-full overflow-x-hidden bg-stone-950 text-ink">
+      {/* Split-screen VFX city backdrop matching Command Centre & Plan */}
+      <div className="pointer-events-none fixed inset-0 top-14 z-0 grid w-full grid-cols-1 opacity-90 md:grid-cols-2">
+        <div className="relative h-full w-full">
+          <CityVfxStage city={originCity} role="Origin" fallbackHero={originHero} paired={false} />
+        </div>
+        <div className="relative hidden h-full w-full border-l border-white/10 md:block">
+          <CityVfxStage city={destCity} role="Destination" fallbackHero={destHero} paired={false} />
+        </div>
+      </div>
+
+      <div className="relative z-10 mx-auto max-w-7xl space-y-6 px-4 py-7 sm:px-6 lg:px-8">
+      <Card className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link
             to={`/trips/${tripId}`}
@@ -88,7 +148,7 @@ export function ApprovalsPage() {
             Back to Command Centre
           </Link>
           <h1 className="mt-1 font-display text-2xl font-semibold text-ink">
-            Execution & Approval Centre — {trip.origin} → {trip.destination}
+            Approve & Finalize — {trip.origin} → {trip.destination}
           </h1>
         </div>
         <div className="flex items-center gap-2">
@@ -101,7 +161,7 @@ export function ApprovalsPage() {
             label={`Approval: ${trip.workflow.approval_status}`}
           />
         </div>
-      </div>
+      </Card>
 
       {decisionMutation.error && (
         <ErrorState
@@ -142,11 +202,6 @@ export function ApprovalsPage() {
             </p>
           </Card>
 
-          <BudgetPanel
-            totalBudget={trip.budget}
-            currency={trip.currency}
-            proposal={proposal}
-          />
         </div>
 
         <div className="space-y-4 lg:col-span-5">
@@ -155,12 +210,12 @@ export function ApprovalsPage() {
               Human Decision
             </h2>
             <p className="text-xs text-ink-muted">
-              Approving this itinerary records your HITL decision in PostgreSQL. It does not execute any external bookings or payments.
+              Approving this itinerary records your HITL decision in PostgreSQL and launches travel & hotel booking execution.
             </p>
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="hitl-feedback" className="text-xs font-medium text-ink">
-                Reviewer Feedback (required for rejection)
+                Reviewer Notes (optional)
               </label>
               <textarea
                 id="hitl-feedback"
@@ -168,15 +223,39 @@ export function ApprovalsPage() {
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 disabled={!isAwaitingReview || decisionMutation.isPending}
-                placeholder="Add notes or reason for rejection..."
+                placeholder="Add optional notes before approving..."
                 className="w-full rounded-lg border border-border bg-surface p-2.5 text-sm text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20"
               />
             </div>
 
             {!isAwaitingReview ? (
-              <p className="rounded-lg bg-surface-muted p-3 text-xs text-ink-muted">
-                Workflow is currently <strong>{trip.workflow.workflow_status}</strong>; no pending HITL decision is required.
-              </p>
+              <div className="space-y-3">
+                <p className="rounded-lg bg-surface-muted p-3 text-xs text-ink-muted">
+                  Workflow is currently <strong>{trip.workflow.workflow_status}</strong>; approval recorded.
+                </p>
+                {!executionLaunched && (
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    onClick={() => setExecutionLaunched(true)}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    Launch Travel & Hotel Booking
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() =>
+                    navigate(
+                      `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                    )
+                  }
+                >
+                  <Pencil className="h-4 w-4" />
+                  Edit Itinerary
+                </Button>
+              </div>
             ) : (
               <div className="space-y-3">
                 {!confirmApprove ? (
@@ -216,13 +295,16 @@ export function ApprovalsPage() {
                 )}
 
                 <Button
-                  variant="danger"
+                  variant="secondary"
                   className="w-full"
-                  disabled={!hasHash || !feedback.trim() || decisionMutation.isPending}
-                  onClick={() => decisionMutation.mutate("reject")}
+                  onClick={() =>
+                    navigate(
+                      `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                    )
+                  }
                 >
-                  <XCircle className="h-4 w-4" />
-                  Reject Itinerary
+                  <Pencil className="h-4 w-4" />
+                  Edit Itinerary
                 </Button>
               </div>
             )}
@@ -230,14 +312,22 @@ export function ApprovalsPage() {
             <div className="rounded-lg border border-border bg-surface-muted/60 p-3 text-xs text-ink-muted">
               <div className="flex items-center gap-1.5 font-semibold text-ink">
                 <ShieldAlert className="h-4 w-4 text-warning" />
-                Booking Execution Gate
+                Finalization Summary
               </div>
               <p className="mt-1">
-                Flight, hotel, and local ride booking providers are not integrated yet. Approving this itinerary finalizes your plan in PostgreSQL without executing external bookings or payments.
+                Approving this itinerary saves your finalized travel plan for {trip.origin} → {trip.destination}.
               </p>
             </div>
           </Card>
         </div>
+      </div>
+
+      <SupplierHotelSearch travellers={trip.travellers} key={trip.trip_id} tripId={trip.trip_id} limit={Number(trip.budget)} currency={trip.currency} />
+      <BookingExecutionSection
+        trip={trip}
+        executionLaunched={executionLaunched}
+        onBackToReview={() => setExecutionLaunched(false)}
+      />
       </div>
     </div>
   );

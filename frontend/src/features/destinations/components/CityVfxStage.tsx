@@ -60,17 +60,17 @@ export function CityVfxStage({
   return (
     <div
       style={{ perspective: 1400 }}
-      className="relative flex h-full min-h-[calc(100vh-4rem)] w-full flex-col justify-end overflow-hidden bg-stone-950"
+      className="relative flex h-[calc(100vh-3.5rem)] w-full flex-col justify-end overflow-hidden bg-stone-950"
     >
-      {/* Full-bleed VFX swipe-up background cycling through real photos of all 4 famous places */}
+      {/* Full-screen fitted VFX slideshow cycling through real photos of all 4 famous places */}
       <AnimatePresence mode="sync">
         {activePlace && (
           <motion.div
             key={`${city.id}-${activePlace.name}`}
-            initial={{ y: "10%", opacity: 0, scale: 1.09 }}
-            animate={{ y: "0%", opacity: 1, scale: 1.02 }}
-            exit={{ y: "-8%", opacity: 0, scale: 1.0 }}
-            transition={{ duration: 1.05, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, scale: 1 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 1 }}
+            transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
             className="pointer-events-none absolute inset-0"
           >
             <img
@@ -81,7 +81,7 @@ export function CityVfxStage({
                   e.currentTarget.src = fallbackHero;
                 }
               }}
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover object-center"
             />
           </motion.div>
         )}
@@ -135,9 +135,7 @@ export function CityVfxStage({
                           e.currentTarget.src = fallbackHero;
                         }
                       }}
-                      className={`h-full w-full object-cover transition-transform duration-700 ${
-                        isActive ? "scale-110" : "group-hover:scale-105"
-                      }`}
+                      className="h-full w-full object-cover object-center transition-transform duration-500"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/35 to-transparent" />
                     <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-stone-950/70 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-white/90 backdrop-blur-sm">

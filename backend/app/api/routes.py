@@ -955,6 +955,8 @@ async def create_trip_booking_proposal(
             trip = await _get_trip(session, trip_id)
             _require_trip_access(request, trip)
             try:
+                if body.provider_id == "hotelbeds_test":
+                    raise AppError("supplier_quote_required", "Select a Hotelbeds rate first.")
                 proposal = await create_booking_proposal(session, trip_id, body)
             except BookingError as exc:
                 raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
@@ -1139,6 +1141,9 @@ async def create_razorpay_payment_order(
             trip = await _get_trip(session, trip_id)
             _require_trip_access(request, trip)
             try:
+                proposal = await session.get(BookingProposal, proposal_id)
+                if proposal and proposal.provider_id == "hotelbeds_test" and rzp_client.config.mode != "test":
+                    raise AppError("test_mode_required", "Hotelbeds sandbox requires Razorpay test mode.")
                 _payment, checkout = await create_razorpay_order_for_proposal(
                     session,
                     trip_id=trip_id,
@@ -1305,3 +1310,51 @@ async def ready(
             "dependencies_unavailable", "Dependencies are unavailable", 503
         ) from exc
     return ReadyResponse(database="ok", checkpointer="ok")
+
+
+from app.api.catalog_routes import catalog_router  # noqa: E402
+
+router.include_router(catalog_router)
+
+
+@router.get("/api/trips/{trip_id}/hotelbeds/availability")
+async def hotelbeds_availability(trip_id: UUID, request: Request, budget: int,
+                                session: AsyncSession = Depends(get_session)):
+    from app.tools.hotelbeds import search_hotels
+
+    trip = await _get_trip(session, trip_id)
+    _require_trip_access(request, trip)
+    if budget <= 0 or budget > trip.budget:
+        raise AppError("invalid_budget", "Choose a hotel budget within your total trip budget.")
+    offers = await search_hotels(trip.destination, trip.departure_date, trip.return_date,
+                                 trip.travellers, trip.currency, budget, str(trip_id))
+    return {"currency": trip.currency, "offers": offers}
+
+from app.services.hotelbeds_checkout import HotelQuote, prepare, fulfill
+from app.db.models.booking import BookingRecord
+
+
+@router.post("/api/trips/{trip_id}/hotelbeds/quote")
+async def hotel_quote(trip_id: UUID, body: HotelQuote, request: Request, session: AsyncSession = Depends(get_session)):
+    trip = await _get_trip(session, trip_id)
+    _require_trip_access(request, trip)
+    result = await prepare(session, trip, body)
+    await session.commit()
+    return result
+
+
+@router.post("/api/trips/{trip_id}/hotelbeds/{proposal_id}/confirm")
+async def hotel_confirm(trip_id: UUID, proposal_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
+    trip = await _get_trip(session, trip_id)
+    _require_trip_access(request, trip)
+    return await fulfill(session, trip_id, proposal_id)
+
+
+@router.get("/api/trips/{trip_id}/hotelbeds/vouchers")
+async def hotel_vouchers(trip_id: UUID, request: Request, session: AsyncSession = Depends(get_session)):
+    trip = await _get_trip(session, trip_id)
+    _require_trip_access(request, trip)
+    rows = await session.scalars(select(BookingRecord.confirmation_details).join(
+        BookingProposal, BookingProposal.id == BookingRecord.booking_proposal_id).where(
+        BookingProposal.trip_id == trip_id, BookingProposal.provider_id == "hotelbeds_test"))
+    return list(rows)

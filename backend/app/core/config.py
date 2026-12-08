@@ -1,7 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from typing import Literal
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    hotelbeds_hotel_api_key: SecretStr | None = None
+    hotelbeds_hotel_api_secret: SecretStr | None = None
 
     environment: str = "development"
     # SQLAlchemy SQL echo is opt-in because it logs statement parameters,
@@ -26,6 +29,14 @@ class Settings(BaseSettings):
 
     # LangGraph checkpoint persistence (same PostgreSQL instance by default).
     checkpoint_database_url: str = "postgresql://postgres@127.0.0.1:5432/travel_genie"
+
+    # Separate PostgreSQL Catalog & Booking DB (travel modes, hotels, food, passenger forms, tickets).
+    catalog_db_host: str = "127.0.0.1"
+    catalog_db_port: int = 5432
+    catalog_db_name: str = "travel_genie_catalog"
+    catalog_db_user: str = "tg_catalog_admin"
+    catalog_db_password: str = "tg_catalog_pass_2026"
+    catalog_database_url: str = "postgresql+psycopg://tg_catalog_admin:tg_catalog_pass_2026@127.0.0.1:5432/travel_genie_catalog"
 
     attraction_provider: Literal["mock", "google", "serpapi"] = "mock"
     hotel_provider: Literal["mock", "serpapi"] = "mock"
@@ -69,7 +80,10 @@ class Settings(BaseSettings):
     # Razorpay Test-Mode payment configuration (Milestone 8.1).
     razorpay_mode: Literal["test", "live"] = "test"
     razorpay_allow_live_mode: bool = False
-    razorpay_key_id: str | None = None
+    razorpay_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("RAZORPAY_KEY_ID", "RAZORPAY_API_KEY"),
+    )
     razorpay_key_secret: SecretStr | None = None
     razorpay_webhook_secret: SecretStr | None = None
     razorpay_base_url: str = "https://api.razorpay.com/v1"

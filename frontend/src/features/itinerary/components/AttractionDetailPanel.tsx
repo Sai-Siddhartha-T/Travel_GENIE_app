@@ -60,8 +60,8 @@ export function AttractionDetailPanel({
       )}
 
       <div>
-        <h3 className="font-display text-lg font-semibold text-ink">{activeName}</h3>
-        <p className="text-xs text-ink-muted">{displayCategory}</p>
+        <h3 className="font-display text-xl font-semibold text-ink">{activeName}</h3>
+        <p className="text-sm text-ink-muted">{displayCategory}</p>
       </div>
 
       <div className="flex flex-wrap gap-1.5">
@@ -75,7 +75,7 @@ export function AttractionDetailPanel({
         />
       </div>
 
-      <dl className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs">
+      <dl className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-sm">
         <div>
           <dt className="text-ink-muted">Coordinates</dt>
           <dd className="mt-0.5 inline-flex items-center gap-1 font-medium text-ink">

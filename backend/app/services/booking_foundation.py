@@ -390,7 +390,8 @@ async def authorize_booking_proposal(
         attempts=0,
         created_at=now,
     )
-    session.add(outbox)
+    if proposal.provider_id != "hotelbeds_test":  # Hotel fulfillment starts after verified capture.
+        session.add(outbox)
     await record_audit_event(
         session,
         trip_id=trip_id,

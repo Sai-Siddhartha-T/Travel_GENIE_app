@@ -18,7 +18,7 @@ import { Card } from "../../../components/ui/Card";
 import { ErrorState, LoadingState } from "../../../components/ui/StatusStates";
 import type { ItineraryProposal, TripResponse } from "../../../types/api";
 
-interface RagDocument {
+interface AttachedDocument {
   id: string;
   name: string;
   size: number;
@@ -39,7 +39,37 @@ interface LocalChatThread {
   messages: ChatMessageItem[];
 }
 
+interface SavedTripConvoRecord {
+  tripId: string;
+  tripLabel: string;
+  updatedAt: string;
+  messages: ChatMessageItem[];
+}
+
 type LlmChoice = "auto" | "gemini" | "groq" | "ollama";
+
+const ALL_TRIP_CONVOS_KEY = "tg_all_trip_convos_v1";
+
+function loadAllTripConvos(): Record<string, SavedTripConvoRecord> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(ALL_TRIP_CONVOS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, SavedTripConvoRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveTripConvoRecord(record: SavedTripConvoRecord) {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = loadAllTripConvos();
+    existing[record.tripId] = record;
+    window.localStorage.setItem(ALL_TRIP_CONVOS_KEY, JSON.stringify(existing));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface AssistantPanelProps {
   trip: TripResponse;
@@ -52,6 +82,9 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
   const [input, setInput] = useState("");
   const [modelChoice, setModelChoice] = useState<LlmChoice>("auto");
   const [activeThreadId, setActiveThreadId] = useState<string>("trip-main");
+  const [allTripConvos, setAllTripConvos] = useState<Record<string, SavedTripConvoRecord>>(
+    () => loadAllTripConvos()
+  );
   const [localThreads, setLocalThreads] = useState<LocalChatThread[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -61,11 +94,11 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
       return [];
     }
   });
-  const [ragDocs, setRagDocs] = useState<RagDocument[]>(() => {
+  const [attachedDocs, setAttachedDocs] = useState<AttachedDocument[]>(() => {
     if (typeof window === "undefined") return [];
     try {
       const raw = window.localStorage.getItem(`tg_rag_docs_${trip.trip_id}`);
-      return raw ? (JSON.parse(raw) as RagDocument[]) : [];
+      return raw ? (JSON.parse(raw) as AttachedDocument[]) : [];
     } catch {
       return [];
     }
@@ -77,9 +110,9 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(`tg_rag_docs_${trip.trip_id}`, JSON.stringify(ragDocs));
+      window.localStorage.setItem(`tg_rag_docs_${trip.trip_id}`, JSON.stringify(attachedDocs));
     }
-  }, [ragDocs, trip.trip_id]);
+  }, [attachedDocs, trip.trip_id]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -92,6 +125,24 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
     queryFn: () => getConversation(trip.trip_id),
   });
 
+  // Always save current trip conversation into cross-trip history store
+  useEffect(() => {
+    const msgs = (historyQuery.data?.messages ?? []).map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content.replace(/^\[MODEL:(auto|gemini|groq|ollama)\]\s*/i, ""),
+      created_at: m.created_at,
+    }));
+    const record: SavedTripConvoRecord = {
+      tripId: trip.trip_id,
+      tripLabel: `${trip.origin} → ${trip.destination}`,
+      updatedAt: new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+      messages: msgs,
+    };
+    saveTripConvoRecord(record);
+    setAllTripConvos(loadAllTripConvos());
+  }, [historyQuery.data, trip.trip_id, trip.origin, trip.destination]);
+
   const sendMutation = useMutation({
     mutationFn: async ({
       question,
@@ -100,14 +151,14 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
       question: string;
       threadId: string;
     }) => {
-      const ragPrefix =
-        ragDocs.length > 0
-          ? `[RAG Context: ${ragDocs
+      const docsPrefix =
+        attachedDocs.length > 0
+          ? `[Attached Context: ${attachedDocs
               .slice(0, 4)
               .map((d) => `${d.name}: ${d.excerpt.slice(0, 180)}`)
               .join(" | ")}]\n`
           : "";
-      const payloadText = `[MODEL:${modelChoice}] ${ragPrefix}${question}`;
+      const payloadText = `[MODEL:${modelChoice}] ${docsPrefix}${question}`;
       const res = await postConversationMessage(trip.trip_id, payloadText);
       const updated = await getConversation(trip.trip_id);
       return { res, updated, question, threadId };
@@ -115,7 +166,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
     onSuccess: async ({ res, updated, question, threadId }) => {
       setInput("");
       await queryClient.setQueryData(["trip-conversation", trip.trip_id], updated);
-      if (threadId !== "trip-main") {
+      if (threadId !== "trip-main" && !threadId.startsWith("saved-trip:")) {
         const assistantMsg =
           updated.messages.find((m) => m.id === res.assistant_message_id) ??
           [...updated.messages].reverse().find((m) => m.role === "assistant");
@@ -147,7 +198,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const loaded: RagDocument[] = [];
+    const loaded: AttachedDocument[] = [];
     for (const f of Array.from(files).slice(0, 12)) {
       let excerpt = `${f.type || "file"} (${Math.round(f.size / 1024)} KB)`;
       if (f.type.startsWith("text/") || /\.(txt|md|json|csv)$/i.test(f.name)) {
@@ -164,7 +215,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
         excerpt,
       });
     }
-    setRagDocs((prev) => [...prev, ...loaded].slice(0, 20));
+    setAttachedDocs((prev) => [...prev, ...loaded].slice(0, 20));
   };
 
   const handleNewChat = () => {
@@ -189,6 +240,9 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
   const handleSend = (overrideText?: string) => {
     const q = (overrideText ?? input).trim();
     if (!q || sendMutation.isPending) return;
+    if (activeThreadId.startsWith("saved-trip:")) {
+      setActiveThreadId("trip-main");
+    }
     sendMutation.mutate({ question: q, threadId: activeThreadId });
   };
 
@@ -199,9 +253,21 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
     created_at: m.created_at,
   }));
 
+  const otherTripConvos = Object.values(allTripConvos).filter(
+    (c) => c.tripId !== trip.trip_id && c.messages.length > 0
+  );
+
   const activeLocalThread = localThreads.find((t) => t.id === activeThreadId);
+  const activeSavedTripConvo = activeThreadId.startsWith("saved-trip:")
+    ? allTripConvos[activeThreadId.replace("saved-trip:", "")]
+    : undefined;
+
   const displayedMessages =
-    activeThreadId === "trip-main" ? mainMessages : activeLocalThread?.messages ?? [];
+    activeThreadId === "trip-main"
+      ? mainMessages
+      : activeSavedTripConvo
+      ? activeSavedTripConvo.messages
+      : activeLocalThread?.messages ?? [];
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -210,60 +276,60 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
   const quickPrompts = [
     `Best local food & street cafes in ${trip.destination}`,
     `Create a packing checklist for ${trip.travellers} travellers`,
-    "Explain how airline dynamic pricing works",
-    "Suggest a 3-day budget optimization tip",
+    "Suggest a 3-day budget saving tip",
+    "What are the must-try local dishes here?",
   ];
 
   return (
     <Card id="travel-assistant-section" className="overflow-hidden border-accent/30 p-0">
-      <div className="grid min-h-[480px] lg:grid-cols-12">
-        {/* Left Sidebar: History, New Chat, Model & RAG Files */}
-        <aside className="flex flex-col justify-between gap-4 border-b border-border bg-stone-950/60 p-4 lg:col-span-4 lg:border-b-0 lg:border-r">
+      <div className="grid min-h-[540px] lg:grid-cols-12">
+        {/* Left Sidebar: Conversation History (Current & All Trips), New Chat, Model & Files */}
+        <aside className="flex flex-col justify-between gap-4 border-b border-border bg-surface-muted/70 p-5 lg:col-span-4 lg:border-b-0 lg:border-r">
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Bot className="h-4 w-4 text-accent" />
-                <span className="font-display text-sm font-semibold text-ink">
+                <Bot className="h-5 w-5 text-accent" />
+                <span className="font-display text-base font-semibold text-ink">
                   AI Assistant & History
                 </span>
               </div>
               <Button variant="primary" size="sm" onClick={handleNewChat}>
-                <MessageSquarePlus className="h-3.5 w-3.5" />
+                <MessageSquarePlus className="h-4 w-4" />
                 New Chat
               </Button>
             </div>
 
             {/* Conversation History Sidebar */}
-            <div className="space-y-1.5">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                <History className="h-3 w-3" />
+            <div className="space-y-2">
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <History className="h-3.5 w-3.5" />
                 Conversation History
               </p>
-              <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
                 <button
                   type="button"
                   onClick={() => setActiveThreadId("trip-main")}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                  className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors ${
                     activeThreadId === "trip-main"
-                      ? "bg-accent/20 font-semibold text-white ring-1 ring-accent/40"
-                      : "bg-surface-muted/40 text-ink-muted hover:bg-surface-muted/70 hover:text-ink"
+                      ? "bg-accent text-white font-semibold shadow-sm"
+                      : "bg-surface text-ink-muted hover:text-ink"
                   }`}
                 >
                   <span className="truncate">
-                    {trip.origin} → {trip.destination} (Trip OS)
+                    {trip.origin} → {trip.destination} (Current)
                   </span>
-                  <span className="ml-2 shrink-0 text-[10px] opacity-75">
-                    {mainMessages.length} msgs
+                  <span className="ml-2 shrink-0 text-xs opacity-80">
+                    {mainMessages.length}
                   </span>
                 </button>
 
                 {localThreads.map((t) => (
                   <div
                     key={t.id}
-                    className={`flex items-center justify-between gap-1 rounded-lg px-3 py-2 text-xs transition-colors ${
+                    className={`flex items-center justify-between gap-1 rounded-xl px-3.5 py-2 text-sm transition-colors ${
                       activeThreadId === t.id
-                        ? "bg-accent/20 font-semibold text-white ring-1 ring-accent/40"
-                        : "bg-surface-muted/40 text-ink-muted hover:bg-surface-muted/70 hover:text-ink"
+                        ? "bg-accent text-white font-semibold"
+                        : "bg-surface text-ink-muted hover:text-ink"
                     }`}
                   >
                     <button
@@ -272,7 +338,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                       className="min-w-0 flex-1 text-left"
                     >
                       <p className="truncate">{t.title}</p>
-                      <p className="text-[10px] opacity-70">
+                      <p className="text-xs opacity-75">
                         {t.messages.length} msgs • {t.updatedAt}
                       </p>
                     </button>
@@ -280,28 +346,56 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                       type="button"
                       aria-label="Delete chat thread"
                       onClick={() => handleDeleteThread(t.id)}
-                      className="rounded p-1 text-ink-muted hover:text-rose-400"
+                      className="rounded p-1 opacity-75 hover:opacity-100"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
+
+                {otherTripConvos.length > 0 && (
+                  <div className="pt-2">
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                      Previous Trip Conversations
+                    </p>
+                    {otherTripConvos.map((saved) => {
+                      const savedId = `saved-trip:${saved.tripId}`;
+                      return (
+                        <button
+                          key={saved.tripId}
+                          type="button"
+                          onClick={() => setActiveThreadId(savedId)}
+                          className={`mb-1 flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                            activeThreadId === savedId
+                              ? "bg-accent text-white font-semibold"
+                              : "bg-surface text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          <span className="truncate">{saved.tripLabel}</span>
+                          <span className="ml-2 shrink-0 opacity-80">
+                            {saved.messages.length} msgs
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* LLM Engine Selector */}
+            {/* AI Model Selector */}
             <div className="space-y-1.5 border-t border-border pt-3">
-              <label className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                <Cpu className="h-3 w-3 text-accent" />
-                AI Model Engine
+              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <Cpu className="h-3.5 w-3.5 text-accent" />
+                Choose AI Model
               </label>
               <select
                 value={modelChoice}
                 onChange={(e) => setModelChoice(e.target.value as LlmChoice)}
                 aria-label="Select AI Model"
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
               >
-                <option value="auto">Auto (Gemini / Groq / Ollama)</option>
+                <option value="auto">Auto (Best Available)</option>
                 <option value="gemini">Gemini 2.5 Flash</option>
                 <option value="groq">Groq Llama 3.3 70B</option>
                 <option value="ollama">Ollama Local</option>
@@ -309,14 +403,12 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
             </div>
           </div>
 
-          {/* RAG File & Folder Upload */}
+          {/* File & Folder Attachments */}
           <div className="space-y-2 border-t border-border pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                RAG Knowledge Files ({ragDocs.length})
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              Uploaded Files & Notes ({attachedDocs.length})
+            </span>
+            <div className="flex flex-wrap gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -338,7 +430,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
               >
-                <Upload className="h-3 w-3" />
+                <Upload className="h-3.5 w-3.5" />
                 Upload File
               </Button>
               <Button
@@ -346,26 +438,26 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                 size="sm"
                 onClick={() => folderInputRef.current?.click()}
               >
-                <FolderUp className="h-3 w-3" />
+                <FolderUp className="h-3.5 w-3.5" />
                 Upload Folder
               </Button>
             </div>
-            {ragDocs.length > 0 && (
-              <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto pt-1">
-                {ragDocs.map((doc) => (
+            {attachedDocs.length > 0 && (
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-1">
+                {attachedDocs.map((doc) => (
                   <span
                     key={doc.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] text-ink"
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-ink"
                   >
-                    <FileText className="h-3 w-3 text-accent" />
-                    <span className="max-w-[120px] truncate">{doc.name}</span>
+                    <FileText className="h-3.5 w-3.5 text-accent" />
+                    <span className="max-w-[140px] truncate">{doc.name}</span>
                     <button
                       type="button"
                       aria-label={`Remove ${doc.name}`}
-                      onClick={() => setRagDocs((prev) => prev.filter((d) => d.id !== doc.id))}
-                      className="text-ink-muted hover:text-rose-400"
+                      onClick={() => setAttachedDocs((prev) => prev.filter((d) => d.id !== doc.id))}
+                      className="text-ink-muted hover:text-rose-500"
                     >
-                      <Trash2 className="h-2.5 w-2.5" />
+                      <Trash2 className="h-3 w-3" />
                     </button>
                   </span>
                 ))}
@@ -375,21 +467,23 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
         </aside>
 
         {/* Right Main Chat Area */}
-        <div className="flex flex-col justify-between p-4 lg:col-span-8">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex flex-col justify-between p-5 lg:col-span-8">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
             <div>
-              <h3 className="flex items-center gap-2 font-display text-base font-semibold text-ink">
-                <Sparkles className="h-4 w-4 text-accent" />
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+                <Sparkles className="h-5 w-5 text-accent" />
                 {activeThreadId === "trip-main"
-                  ? `Travel-Genie AI Assistant (${trip.origin} → ${trip.destination})`
+                  ? `Travel-Genie Assistant (${trip.origin} → ${trip.destination})`
+                  : activeSavedTripConvo
+                  ? `Saved History: ${activeSavedTripConvo.tripLabel}`
                   : activeLocalThread?.title ?? "AI Chat"}
-              </h3>
-              <p className="text-xs text-ink-muted">
-                Ask anything — trip planning, local tips, general knowledge, coding, or uploaded docs.
+              </h2>
+              <p className="text-sm text-ink-muted">
+                Ask anything — trip planning, local food, packing lists, or general questions. All conversations are saved automatically.
               </p>
             </div>
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-              {modelChoice.toUpperCase()} • ChatGPT Mode
+            <span className="rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent">
+              {modelChoice.toUpperCase()}
             </span>
           </div>
 
@@ -398,22 +492,22 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
           ) : historyQuery.error && activeThreadId === "trip-main" ? (
             <ErrorState title="Conversation unavailable" message={historyQuery.error.message} />
           ) : (
-            <div className="mb-3 flex-1 space-y-3 overflow-y-auto rounded-xl border border-border bg-surface/60 p-3 text-xs max-h-[320px] min-h-[240px]">
+            <div className="mb-4 flex-1 space-y-3 overflow-y-auto rounded-xl border border-border bg-surface-muted/40 p-4 text-sm max-h-[380px] min-h-[280px]">
               {displayedMessages.length === 0 ? (
-                <div className="flex h-full flex-col justify-center space-y-3 py-4 text-center">
-                  <p className="text-sm font-medium text-ink">
+                <div className="flex h-full flex-col justify-center space-y-3 py-6 text-center">
+                  <p className="text-base font-semibold text-ink">
                     How can I help you today?
                   </p>
-                  <p className="text-xs text-ink-muted">
-                    I have your {trip.origin} → {trip.destination} trip context loaded, and I can also answer any general question like ChatGPT.
+                  <p className="text-sm text-ink-muted">
+                    Ask about your {trip.origin} → {trip.destination} trip or any general question.
                   </p>
-                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                  <div className="flex flex-wrap justify-center gap-2 pt-2">
                     {quickPrompts.map((qp) => (
                       <button
                         key={qp}
                         type="button"
                         onClick={() => handleSend(qp)}
-                        className="rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-ink-muted transition-colors hover:border-accent/50 hover:text-ink"
+                        className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
                       >
                         {qp}
                       </button>
@@ -424,10 +518,10 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                 displayedMessages.map((m) => (
                   <div
                     key={m.id}
-                    className={`rounded-xl px-3.5 py-2.5 leading-relaxed whitespace-pre-wrap ${
+                    className={`rounded-xl px-4 py-3 leading-relaxed whitespace-pre-wrap ${
                       m.role === "user"
                         ? "ml-10 bg-accent/15 text-right font-medium text-ink"
-                        : "mr-10 bg-surface-muted/70 text-ink"
+                        : "mr-10 border border-border bg-surface text-ink"
                     }`}
                   >
                     <p>{m.content}</p>
@@ -435,7 +529,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                 ))
               )}
               {sendMutation.isPending && (
-                <div className="mr-10 rounded-xl bg-surface-muted/70 px-3.5 py-2.5 text-ink-muted">
+                <div className="mr-10 rounded-xl border border-border bg-surface px-4 py-3 text-ink-muted">
                   Thinking...
                 </div>
               )}
@@ -444,7 +538,7 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
           )}
 
           {sendMutation.error && (
-            <div className="mb-2">
+            <div className="mb-3">
               <ErrorState title="Message failed" message={sendMutation.error.message} />
             </div>
           )}
@@ -456,17 +550,17 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSend()}
               disabled={sendMutation.isPending}
-              placeholder="Ask anything (e.g. Best Hyderabadi biryani spots, write a Python script, packing list)..."
+              placeholder="Ask anything (e.g. Best local cafes, packing list, or any question)..."
               aria-label="Ask travel and general AI assistant"
-              className="flex-1 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+              className="flex-1 rounded-xl border border-border bg-surface px-4 py-3 text-sm text-ink focus:border-accent focus:outline-none"
             />
             <Button
               variant="primary"
-              size="sm"
+              size="md"
               onClick={() => handleSend()}
               disabled={!input.trim() || sendMutation.isPending}
             >
-              <Send className="h-3.5 w-3.5" />
+              <Send className="h-4 w-4" />
               Send
             </Button>
           </div>

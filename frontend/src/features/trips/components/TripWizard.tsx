@@ -16,7 +16,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { searchIndiaFlights } from "../../../api/trips";
+import {
+  getCatalogFood,
+  getCatalogHotels,
+  getCatalogTravelModes,
+  searchIndiaFlights,
+} from "../../../api/trips";
 import { Button } from "../../../components/ui/Button";
 import { ErrorState } from "../../../components/ui/StatusStates";
 import { useI18n } from "../../../i18n/translations";
@@ -90,7 +95,6 @@ export function TripWizard({
     t.stepDates,
     t.stepTravellers,
     t.stepBudget,
-    t.stepHotel,
     t.stepPlaces,
     t.stepReview,
   ];
@@ -159,7 +163,7 @@ export function TripWizard({
   const activeDays = Math.max(1, durationDays || 3);
   const nights = Math.max(1, durationDays > 0 ? durationDays - 1 : 2);
 
-  // Live SerpApi flights when Flight mode is active
+  // Live SerpApi flights + 20-city PostgreSQL Catalog (Flights, Railways, Buses, Hotels, Food/Cafes)
   const queryFlightDate = departureDate || "2027-01-15";
   const flightsQuery = useQuery({
     queryKey: ["wizard-flights", origin, destination, queryFlightDate, travellers],
@@ -168,12 +172,65 @@ export function TripWizard({
     staleTime: 5 * 60 * 1000,
   });
 
-  // Transport cards based on selected travel mode & travelBudget
-  const transportCards = useMemo<TransportCardOption[]>(() => {
+  const catalogTravelQuery = useQuery({
+    queryKey: ["catalog-travel", origin, destination, intercityMode],
+    queryFn: () =>
+      getCatalogTravelModes(
+        origin,
+        destination,
+        intercityMode === "DRIVE" ? undefined : intercityMode
+      ),
+    enabled: Boolean(origin && destination && intercityMode !== "DRIVE"),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const catalogHotelsQuery = useQuery({
+    queryKey: ["catalog-hotels", destCity.name],
+    queryFn: () => getCatalogHotels(destCity.name),
+    enabled: Boolean(destCity.name),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const catalogFoodQuery = useQuery({
+    queryKey: ["catalog-food", destCity.name],
+    queryFn: () => getCatalogFood(destCity.name),
+    enabled: Boolean(destCity.name),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  // Transport cards based on selected travel mode & travelBudget (4 price tiers with images)
+  const transportCards = useMemo<
+    (TransportCardOption & {
+      providerName?: string;
+      serviceCode?: string;
+      tier?: string;
+      cabinClass?: string;
+      departureTime?: string;
+      arrivalTime?: string;
+    })[]
+  >(() => {
     const destImg = `/cities/${destCity.id}/place-1.jpg`;
     const origImg = `/cities/${originCity.id}/place-1.jpg`;
+    const catalogItems = catalogTravelQuery.data?.items ?? [];
+    if (intercityMode !== "DRIVE" && catalogItems.length > 0) {
+      return catalogItems.map((item) => ({
+        id: item.id,
+        title: `${item.provider_name} (${item.service_code})`,
+        subtitle: `${item.tier.toUpperCase()} • ${item.cabin_class} • ${item.departure_time} → ${item.arrival_time}`,
+        duration: item.duration_label,
+        priceInr: item.price_inr * travellers,
+        imageUrl: item.image_url,
+        mode: item.mode_type,
+        providerName: item.provider_name,
+        serviceCode: item.service_code,
+        tier: item.tier,
+        cabinClass: item.cabin_class,
+        departureTime: item.departure_time,
+        arrivalTime: item.arrival_time,
+      }));
+    }
     if (intercityMode === "FLIGHT") {
-      const live = (flightsQuery.data?.flights ?? []).slice(0, 3).map((f, idx) => ({
+      const live = (flightsQuery.data?.flights ?? []).slice(0, 4).map((f, idx) => ({
         id: f.candidate_id || `flight-${idx}`,
         title: `${f.carrier} (${f.flight_number})`,
         subtitle: `${f.departure_airport} → ${f.arrival_airport} • ${f.stops === 0 ? "Non-stop" : `${f.stops} stop`}`,
@@ -286,7 +343,16 @@ export function TripWizard({
         mode: "DRIVE",
       },
     ];
-  }, [intercityMode, flightsQuery.data, origin, destination, travellers, destCity.id, originCity.id]);
+  }, [
+    intercityMode,
+    flightsQuery.data,
+    catalogTravelQuery.data,
+    origin,
+    destination,
+    travellers,
+    destCity.id,
+    originCity.id,
+  ]);
 
   const budgetFittingTransport = useMemo(
     () => transportCards.filter((c) => c.priceInr <= travelBudget),
@@ -294,22 +360,31 @@ export function TripWizard({
   );
 
   const selectedTransport =
-    transportCards.find((c) => c.id === selectedTransportId) ??
+    budgetFittingTransport.find((c) => c.id === selectedTransportId) ??
     budgetFittingTransport[0] ??
-    transportCards[0] ??
     null;
 
-  // Hotels with images under Staying Hotel Budget
-  const allHotels = useMemo(
-    () =>
-      HOTEL_TEMPLATES.map((tpl) => ({
-        ...tpl,
-        name: `${destCity.name} ${tpl.nameSuffix}`,
-        totalStayInr: tpl.nightlyInr * nights,
-        imageUrl: `/cities/${destCity.id}/place-${tpl.imageIndex}.jpg`,
-      })),
-    [destCity.id, destCity.name, nights]
-  );
+  // Hotels with images across 4 budget/price tiers from 20-city PostgreSQL catalog
+  const allHotels = useMemo(() => {
+    const catalogHotels = catalogHotelsQuery.data?.items ?? [];
+    if (catalogHotels.length > 0) {
+      return catalogHotels.map((h) => ({
+        id: h.id,
+        name: h.hotel_name,
+        tier: `${h.tier.toUpperCase()} • ${h.neighbourhood}`,
+        nightlyInr: h.nightly_inr,
+        rating: h.star_rating,
+        totalStayInr: h.nightly_inr * nights,
+        imageUrl: h.image_url,
+      }));
+    }
+    return HOTEL_TEMPLATES.map((tpl) => ({
+      ...tpl,
+      name: `${destCity.name} ${tpl.nameSuffix}`,
+      totalStayInr: tpl.nightlyInr * nights,
+      imageUrl: `/cities/${destCity.id}/place-${tpl.imageIndex}.jpg`,
+    }));
+  }, [catalogHotelsQuery.data, destCity.id, destCity.name, nights]);
 
   const budgetHotels = useMemo(
     () => allHotels.filter((h) => h.totalStayInr <= hotelBudget),
@@ -319,9 +394,24 @@ export function TripWizard({
   const selectedHotel =
     budgetHotels.find((h) => h.id === selectedHotelId) ?? budgetHotels[0] ?? null;
 
-  // Food & Cafes with images, ratings & per-day pricing under Food Budget
+  // Food & Cafes with images, 5-star ratings, review counts & price ranges for all 20 cities
   const perDayFoodBudget = Math.round(foodBudget / activeDays);
-  const foodCafeOptions = useMemo<FoodCafeOption[]>(() => {
+  const foodCafeOptions = useMemo<
+    (FoodCafeOption & { priceTier?: string; reviewCount?: number })[]
+  >(() => {
+    const catalogFood = catalogFoodQuery.data?.items ?? [];
+    if (catalogFood.length > 0) {
+      return catalogFood.map((f) => ({
+        id: f.id,
+        name: f.name,
+        cuisine: `${f.category} • ${f.signature_dish} (${f.neighbourhood})`,
+        rating: f.rating,
+        reviewCount: f.review_count ?? 850,
+        priceTier: (f.price_tier ?? "casual").replace("_", " ").toUpperCase(),
+        dailyPriceInr: Math.max(200, Math.round((f.avg_cost_for_two_inr / 2) * travellers)),
+        imageUrl: f.image_url,
+      }));
+    }
     const basePerPerson = 220;
     const cityTag = destCity.name;
     return [
@@ -350,7 +440,7 @@ export function TripWizard({
         imageUrl: `/cities/${destCity.id}/place-4.jpg`,
       },
     ];
-  }, [destCity.id, destCity.name, travellers]);
+  }, [catalogFoodQuery.data, destCity.id, destCity.name, travellers]);
 
   const budgetFoodOptions = useMemo(
     () => foodCafeOptions.filter((f) => f.dailyPriceInr <= perDayFoodBudget),
@@ -398,6 +488,20 @@ export function TripWizard({
     if (targetStep === 3) {
       if (!Number.isFinite(totalBudget) || totalBudget <= 0) {
         setValidationError("Total trip budget must be greater than ₹0.");
+        return false;
+      }
+      if (!selectedTransport) {
+        const minTransport = Math.min(...transportCards.map((t) => t.priceInr));
+        setValidationError(
+          `Travel Mode Budget (₹${travelBudget.toLocaleString("en-IN")}) is below the lowest ${intercityMode} option (₹${minTransport.toLocaleString("en-IN")}). Increase Travel Mode Budget or switch travel mode.`
+        );
+        return false;
+      }
+      if (!selectedHotel) {
+        const minHotel = Math.min(...allHotels.map((h) => h.totalStayInr));
+        setValidationError(
+          `Staying Hotel Budget (₹${hotelBudget.toLocaleString("en-IN")}) is below the lowest stay option (₹${minHotel.toLocaleString("en-IN")}). Increase Staying Hotel Budget.`
+        );
         return false;
       }
     }
@@ -495,6 +599,7 @@ export function TripWizard({
       window.localStorage.setItem("tg_hotel_budget", String(hotelBudget));
       window.localStorage.setItem("tg_food_budget", String(foodBudget));
       window.localStorage.setItem("tg_misc_budget", String(miscBudget));
+      window.localStorage.setItem("tg_nights", String(nights));
       if (selectedTransport) {
         window.localStorage.setItem("tg_selected_transport", JSON.stringify(selectedTransport));
       }
@@ -530,7 +635,7 @@ export function TripWizard({
 
   return (
     <div
-      className={`tg-theme-card mx-auto w-full space-y-5 rounded-2xl border border-border bg-surface/95 p-6 text-ink shadow-2xl backdrop-blur-xl transition-all ${
+      className={`tg-glass-card mx-auto w-full space-y-5 rounded-2xl border border-white/60 bg-white/20 p-6 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md transition-all ${
         step === 3 ? "max-w-4xl" : "max-w-3xl"
       }`}
     >
@@ -731,22 +836,25 @@ export function TripWizard({
               </div>
 
               {budgetFittingTransport.length === 0 && (
-                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
-                  No {intercityMode.toLowerCase()} options fit under ₹{travelBudget.toLocaleString("en-IN")}. Showing available options below — increase Travel Budget or switch to Train/Bus.
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800">
+                  No {intercityMode.toLowerCase()} options fit under ₹{travelBudget.toLocaleString("en-IN")}. Increase Travel Mode Budget to at least ₹{Math.min(...transportCards.map((t) => t.priceInr)).toLocaleString("en-IN")} (or switch mode) to unlock selection.
                 </p>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                {(budgetFittingTransport.length > 0 ? budgetFittingTransport : transportCards).map((opt) => {
-                  const isSelected = selectedTransport?.id === opt.id;
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {transportCards.map((opt) => {
                   const fits = opt.priceInr <= travelBudget;
+                  const isSelected = fits && selectedTransport?.id === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setSelectedTransportId(opt.id)}
+                      disabled={!fits}
+                      onClick={() => fits && setSelectedTransportId(opt.id)}
                       className={`overflow-hidden rounded-xl border text-left transition-all ${
-                        isSelected
+                        !fits
+                          ? "cursor-not-allowed border-border/50 bg-surface/40 opacity-55"
+                          : isSelected
                           ? "border-accent bg-accent/10 ring-2 ring-accent/40"
                           : "border-border bg-surface hover:border-accent/50"
                       }`}
@@ -761,12 +869,16 @@ export function TripWizard({
                           <ModeIcon className="h-3 w-3 text-emerald-400" />
                           {opt.mode}
                         </span>
-                        {isSelected && (
+                        {!fits ? (
+                          <span className="absolute right-2 top-2 rounded-full bg-rose-900/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Needs ₹{opt.priceInr.toLocaleString("en-IN")}
+                          </span>
+                        ) : isSelected ? (
                           <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
                             <Check className="h-3 w-3" />
                             Selected
                           </span>
-                        )}
+                        ) : null}
                       </div>
                       <div className="space-y-1 p-3 text-xs">
                         <p className="truncate font-semibold text-ink">{opt.title}</p>
@@ -807,38 +919,46 @@ export function TripWizard({
                 </p>
               </div>
 
-              {budgetHotels.length === 0 ? (
-                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
-                  No stays fit under ₹{hotelBudget.toLocaleString("en-IN")} for {nights} nights. Increase Staying Hotel Budget above ₹{(HOTEL_TEMPLATES[0]!.nightlyInr * nights).toLocaleString("en-IN")}.
+              {budgetHotels.length === 0 && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-semibold text-amber-800">
+                  No stays fit under ₹{hotelBudget.toLocaleString("en-IN")} for {nights} nights. Increase Staying Hotel Budget to at least ₹{Math.min(...allHotels.map((h) => h.totalStayInr)).toLocaleString("en-IN")} to unlock selection.
                 </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {budgetHotels.map((h) => {
-                    const isSelected = selectedHotel?.id === h.id;
-                    return (
-                      <button
-                        key={h.id}
-                        type="button"
-                        onClick={() => setSelectedHotelId(h.id)}
-                        className={`overflow-hidden rounded-xl border text-left transition-all ${
-                          isSelected
-                            ? "border-accent bg-accent/10 ring-2 ring-accent/40"
-                            : "border-border bg-surface hover:border-accent/50"
-                        }`}
-                      >
-                        <div className="relative h-28 w-full overflow-hidden">
-                          <img
-                            src={h.imageUrl}
-                            alt={h.name}
-                            className="h-full w-full object-cover"
-                          />
-                          {isSelected && (
-                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
-                              <Check className="h-3 w-3" />
-                              Selected
-                            </span>
-                          )}
-                        </div>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {allHotels.map((h) => {
+                  const fits = h.totalStayInr <= hotelBudget;
+                  const isSelected = fits && selectedHotel?.id === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      disabled={!fits}
+                      onClick={() => fits && setSelectedHotelId(h.id)}
+                      className={`overflow-hidden rounded-xl border text-left transition-all ${
+                        !fits
+                          ? "cursor-not-allowed border-border/50 bg-surface/40 opacity-55"
+                          : isSelected
+                          ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                          : "border-border bg-surface hover:border-accent/50"
+                      }`}
+                    >
+                      <div className="relative h-28 w-full overflow-hidden">
+                        <img
+                          src={h.imageUrl}
+                          alt={h.name}
+                          className="h-full w-full object-cover"
+                        />
+                        {!fits ? (
+                          <span className="absolute right-2 top-2 rounded-full bg-rose-900/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Needs ₹{h.totalStayInr.toLocaleString("en-IN")}
+                          </span>
+                        ) : isSelected ? (
+                          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <Check className="h-3 w-3" />
+                            Selected
+                          </span>
+                        ) : null}
+                      </div>
                         <div className="space-y-1 p-3 text-xs">
                           <div className="flex items-start justify-between gap-2">
                             <p className="font-semibold text-ink">{h.name}</p>
@@ -856,7 +976,6 @@ export function TripWizard({
                     );
                   })}
                 </div>
-              )}
             </div>
 
             {/* CARD 3: Food & Cafes Budget + Selectable Food & Cafe Cards (Images + Ratings + Per-Day Pricing) */}
@@ -882,56 +1001,75 @@ export function TripWizard({
                 </p>
               </div>
 
-              {budgetFoodOptions.length === 0 ? (
-                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
-                  No cafes fit under ₹{perDayFoodBudget.toLocaleString("en-IN")}/day. Increase Food & Cafes Budget to unlock dining options.
+              {budgetFoodOptions.length === 0 && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-semibold text-amber-800">
+                  No cafes fit under ₹{perDayFoodBudget.toLocaleString("en-IN")}/day. Increase Food & Cafes Budget to unlock dining selections.
                 </p>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {budgetFoodOptions.map((f) => {
-                    const isSelected = selectedFoodIds.includes(f.id);
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => toggleFoodSelection(f.id)}
-                        className={`overflow-hidden rounded-xl border text-left transition-all ${
-                          isSelected
-                            ? "border-accent bg-accent/10 ring-2 ring-accent/40"
-                            : "border-border bg-surface hover:border-accent/50"
-                        }`}
-                      >
-                        <div className="relative h-24 w-full overflow-hidden">
-                          <img
-                            src={f.imageUrl}
-                            alt={f.name}
-                            className="h-full w-full object-cover"
-                          />
-                          {isSelected && (
-                            <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
-                              <Check className="h-3 w-3" />
-                              Saved
+              )}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {foodCafeOptions.map((f) => {
+                  const fits = f.dailyPriceInr <= perDayFoodBudget;
+                  const isSelected = fits && selectedFoodIds.includes(f.id);
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      disabled={!fits}
+                      onClick={() => fits && toggleFoodSelection(f.id)}
+                      className={`overflow-hidden rounded-xl border text-left transition-all ${
+                        !fits
+                          ? "cursor-not-allowed border-border/50 bg-surface/40 opacity-55"
+                          : isSelected
+                          ? "border-accent bg-accent/10 ring-2 ring-accent/40"
+                          : "border-border bg-surface hover:border-accent/50"
+                      }`}
+                    >
+                      <div className="relative h-24 w-full overflow-hidden">
+                        <img
+                          src={f.imageUrl}
+                          alt={f.name}
+                          className="h-full w-full object-cover"
+                        />
+                        {f.priceTier && (
+                          <span className="absolute left-2 top-2 rounded-full bg-stone-950/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            {f.priceTier}
+                          </span>
+                        )}
+                        {!fits ? (
+                          <span className="absolute right-2 top-2 rounded-full bg-rose-900/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            ₹{f.dailyPriceInr.toLocaleString("en-IN")}/day
+                          </span>
+                        ) : isSelected ? (
+                          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+                            <Check className="h-3 w-3" />
+                            Saved
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="space-y-1 p-3 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-semibold text-ink">{f.name}</p>
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-amber-700">
+                            <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                            {f.rating.toFixed(1)}/5
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-ink-muted">{f.cuisine}</p>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="font-semibold text-accent">
+                            ~₹{f.dailyPriceInr.toLocaleString("en-IN")} / day
+                          </span>
+                          {f.reviewCount && (
+                            <span className="text-[10px] text-ink-muted">
+                              {f.reviewCount.toLocaleString("en-IN")} reviews
                             </span>
                           )}
                         </div>
-                        <div className="space-y-1 p-3 text-xs">
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="font-semibold text-ink">{f.name}</p>
-                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-amber-500">
-                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                              {f.rating}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-ink-muted">{f.cuisine}</p>
-                          <p className="pt-1 font-semibold text-accent">
-                            ~₹{f.dailyPriceInr.toLocaleString("en-IN")} / day
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* CARD 4: Miscellaneous Budget */}
@@ -983,54 +1121,6 @@ export function TripWizard({
         )}
 
         {step === 4 && (
-          <div className="space-y-4">
-            <div className="flex flex-col gap-1.5 sm:max-w-xs">
-              <label htmlFor="wizard-hotel-budget-step5" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                Hotel Stay Budget (INR)
-              </label>
-              <input
-                id="wizard-hotel-budget-step5"
-                type="number"
-                min={500}
-                value={hotelBudget}
-                onChange={(e) => setHotelBudget(Number(e.target.value))}
-                className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
-              />
-            </div>
-
-            {budgetHotels.length === 0 ? (
-              <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500">
-                No stays under ₹{hotelBudget.toLocaleString("en-IN")} for {nights} nights. Increase your hotel budget or search live SerpApi hotels in the Command Centre.
-              </p>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-3">
-                {budgetHotels.map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    onClick={() => setSelectedHotelId(h.id)}
-                    className={`overflow-hidden rounded-xl border text-left transition-colors ${
-                      selectedHotel?.id === h.id
-                        ? "border-accent bg-accent/10 ring-2 ring-accent/40"
-                        : "border-border bg-surface-muted/70 hover:border-accent/50"
-                    }`}
-                  >
-                    <img src={h.imageUrl} alt={h.name} className="h-24 w-full object-cover" />
-                    <div className="p-3">
-                      <p className="text-xs font-semibold text-ink">{h.name}</p>
-                      <p className="mt-0.5 text-[11px] text-ink-muted">{h.tier}</p>
-                      <p className="mt-2 text-sm font-semibold text-accent">
-                        ₹{h.totalStayInr.toLocaleString("en-IN")} ({nights} nights)
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {step === 5 && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-ink-muted">
@@ -1123,7 +1213,7 @@ export function TripWizard({
           </div>
         )}
 
-        {step === 6 && (
+        {step === 5 && (
           <div className="space-y-3">
             <dl className="grid gap-3 rounded-xl border border-border bg-surface-muted/60 p-4 text-sm sm:grid-cols-2">
               <div>
