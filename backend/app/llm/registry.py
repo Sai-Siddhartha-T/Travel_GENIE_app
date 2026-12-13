@@ -44,7 +44,7 @@ default_registry.register(
         api_key=settings.gemini_api_key,
         default_model=settings.llm_model
         if settings.llm_model != "deterministic-mock"
-        else "gemini-2.5-flash",
+        else "gemini-3.5-flash-lite",
         max_retries=settings.llm_max_retries,
     ),
 )
@@ -54,7 +54,7 @@ default_registry.register(
         api_key=settings.groq_api_key,
         default_model=settings.llm_model
         if settings.llm_model != "deterministic-mock"
-        else "llama-3.3-70b-versatile",
+        else "openai/gpt-oss-20b",
         max_retries=settings.llm_max_retries,
     ),
 )

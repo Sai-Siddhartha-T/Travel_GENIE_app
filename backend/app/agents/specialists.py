@@ -599,7 +599,8 @@ def _system_message(request: SpecialistRequest) -> str:
         ),
     }[request.specialist]
     return (
-        f"{role} Answer the user's question and return the structured "
+        f"{role} Copy task_id {request.task_id} and specialist {request.specialist} into the response. "
+        "Use error=null for a successful answer. Answer the user's question and return the structured "
         "SpecialistResponse. Findings must be a string. Never claim to book, "
         "pay for, or modify an itinerary."
     )

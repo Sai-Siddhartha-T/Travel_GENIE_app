@@ -1,6 +1,7 @@
 """Groq OpenAI-compatible LLM provider adapter (Milestone 5.4.3)."""
 
 import asyncio
+import json
 import time
 from typing import TypeVar
 
@@ -27,7 +28,7 @@ class GroqLLMProvider:
     def __init__(
         self,
         api_key: SecretStr | None,
-        default_model: str = "llama-3.3-70b-versatile",
+        default_model: str = "openai/gpt-oss-20b",
         base_url: str = GROQ_BASE_URL,
         max_retries: int = 1,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -145,9 +146,9 @@ class GroqLLMProvider:
     ) -> tuple[LLMResponse, T]:
         model = request.model or self.default_model
         t0 = time.monotonic()
-        data = await self._post_chat(
-            self._build_body(request, model, json_mode=True), request.timeout_seconds
-        )
+        body = self._build_body(request, model, json_mode=True)
+        body["messages"][0]["content"] += "\nReturn a JSON object matching this JSON Schema: " + json.dumps(schema.model_json_schema())
+        data = await self._post_chat(body, request.timeout_seconds)
         resp = self._parse_response(data, model, request, (time.monotonic() - t0) * 1000.0)
         try:
             parsed = schema.model_validate_json(resp.content)

@@ -27,7 +27,7 @@ class GeminiLLMProvider:
     def __init__(
         self,
         api_key: SecretStr | None,
-        default_model: str = "gemini-2.5-flash",
+        default_model: str = "gemini-3.5-flash-lite",
         max_retries: int = 1,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
@@ -139,9 +139,9 @@ class GeminiLLMProvider:
     ) -> tuple[LLMResponse, T]:
         model = request.model or self.default_model
         t0 = time.monotonic()
-        data = await self._post_generate(
-            model, self._build_body(request, json_mode=True), request.timeout_seconds
-        )
+        body = self._build_body(request, json_mode=True)
+        body["generationConfig"]["responseJsonSchema"] = schema.model_json_schema()
+        data = await self._post_generate(model, body, request.timeout_seconds)
         resp = self._parse_response(data, model, request, (time.monotonic() - t0) * 1000.0)
         try:
             parsed = schema.model_validate_json(resp.content)
