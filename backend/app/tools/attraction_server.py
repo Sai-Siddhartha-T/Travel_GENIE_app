@@ -1,3 +1,4 @@
+import os
 from typing import Annotated
 
 from mcp.server import MCPServer
@@ -23,6 +24,8 @@ def get_routes_provider() -> RoutesProvider:
         return OpenRouteService(settings.ors_api_key, settings.ors_timeout_seconds)
     if settings.routes_provider == "google":
         return GoogleRoutes(settings.google_maps_api_key, settings.routes_timeout_seconds)
+    if settings.routes_provider == "mock":
+        return MockRoutes()
     if settings.environment != "test":
         if settings.ors_api_key and settings.ors_api_key.get_secret_value().strip():
             return OpenRouteService(settings.ors_api_key, settings.ors_timeout_seconds)
@@ -36,7 +39,7 @@ def get_attraction_provider() -> AttractionProvider:
         return SerpApiPlacesProvider(settings.serpapi_api_key, settings.places_cache_ttl_seconds)
     if settings.attraction_provider == "google":
         return GooglePlaces(settings.google_maps_api_key, settings.places_cache_ttl_seconds)
-    if settings.environment != "test":
+    if settings.environment != "test" and os.environ.get("ATTRACTION_PROVIDER") != "mock":
         if settings.serpapi_api_key and settings.serpapi_api_key.get_secret_value().strip():
             return SerpApiPlacesProvider(settings.serpapi_api_key, settings.places_cache_ttl_seconds)
         if settings.google_maps_api_key and settings.google_maps_api_key.get_secret_value().strip():
@@ -62,20 +65,23 @@ provider: AttractionProvider = get_attraction_provider()
 async def search_attractions(destination: Annotated[str, Field(min_length=1, max_length=200)],
                              interests: list[str], category: str | None = None,
                              bounds: Bounds | None = None, page_token: str | None = None) -> AttractionSearchResult:
-    """Search city attractions using the configured Google/SerpApi or curated 20-city catalog."""
+    """Search city attractions using the configured Google/SerpApi, mock, or curated 20-city catalog."""
     live_attractions: list[Attraction] = []
     next_token: str | None = None
-    is_mock = settings.environment == "test" and settings.attraction_provider == "mock"
+    is_explicit_mock = os.environ.get("ATTRACTION_PROVIDER") == "mock" or (
+        settings.environment == "test" and settings.attraction_provider == "mock"
+    )
+    is_mock = is_explicit_mock
     try:
         res = await provider.search(destination, interests, category, bounds, page_token)
         live_attractions = list(res.attractions)
         next_token = res.next_page_token
         is_mock = res.is_mock
     except Exception:
-        if settings.environment == "test":
+        if settings.environment == "test" or is_explicit_mock:
             raise
 
-    if settings.environment != "test":
+    if not is_explicit_mock:
         city_key = destination.strip().casefold()
         catalog = CITY_FAMOUS_ATTRACTIONS.get(city_key, [])
         seen_names = {" ".join(a.name.casefold().split()) for a in live_attractions}

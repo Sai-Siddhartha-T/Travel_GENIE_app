@@ -87,11 +87,41 @@ def test_e2e_trip_creation_transport_hotel_recalc_conversation_approval_and_book
         async def geocode(self, query: str):
             return type("Geo", (), {"point": Point(latitude=17.2403, longitude=78.4294)})()
 
+    class _DeterministicHotelAndRestaurantProvider:
+        async def search_hotels(self, destination: str, check_in: str, check_out: str, *, guests: int = 2, rooms: int = 1):
+            from app.tools.serpapi_places import HotelOption
+            return [
+                HotelOption(
+                    hotel_id="e2e-hotel-1",
+                    name=f"{destination} Heritage Residency",
+                    latitude=17.4126,
+                    longitude=78.4480,
+                    address=f"Banjara Hills, {destination}",
+                    rating=4.5,
+                    review_count=420,
+                    price_paise=350000,
+                    currency="INR",
+                    price_basis="per_night",
+                    amenities=["Free Wi-Fi", "Breakfast"],
+                    hotel_category="3_star",
+                    availability_status="available",
+                    price_verification="provider_reported",
+                    source="mock_fixture",
+                    retrieved_at=_utcnow(),
+                )
+            ]
+
+        async def search_restaurants(self, destination=None, center=None, cuisine=None):
+            return []
+
     monkeypatch.setattr("app.services.route_coverage.get_routes_provider", lambda: _DeterministicRoutes())
     monkeypatch.setattr("app.tools.attraction_server.get_routes_provider", lambda: _DeterministicRoutes())
     monkeypatch.setattr("app.services.transport_transfers.get_routes_provider", lambda: _DeterministicRoutes())
     monkeypatch.setattr("app.tools.attraction_server.get_geocoding_provider", lambda: _DeterministicGeocoder())
     monkeypatch.setattr("app.services.transport_transfers.get_geocoding_provider", lambda: _DeterministicGeocoder())
+    monkeypatch.setattr("app.services.hotel_intelligence.get_hotel_provider", lambda: _DeterministicHotelAndRestaurantProvider())
+    monkeypatch.setattr("app.services.restaurant_intelligence.get_hotel_provider", lambda: _DeterministicHotelAndRestaurantProvider())
+    monkeypatch.setattr("app.tools.attraction_server.get_hotel_provider", lambda: _DeterministicHotelAndRestaurantProvider())
 
     dep_date = (_utcnow() + timedelta(days=20)).date()
     ret_date = dep_date + timedelta(days=4)

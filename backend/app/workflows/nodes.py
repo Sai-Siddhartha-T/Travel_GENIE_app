@@ -278,7 +278,7 @@ async def retrieve_routes(state: TripWorkflowState) -> dict:
             seen_coords.add(hotel_coord)
             points.append(hotel_point)
 
-    chunks = [points[i : i + 5] for i in range(0, len(points), 5)]
+    chunks = [points[i : i + 10] for i in range(0, len(points), 10)]
     serialized_routes: list[dict] = []
     fallback_routes = MockRoutes()
     try:
@@ -329,9 +329,6 @@ async def plan_itinerary_node(state: TripWorkflowState) -> dict:
         opt_request = opt_request.model_copy(update={"allow_exclusions": True})
     try:
         opt_result = optimize_itinerary(opt_request)
-        if opt_result.status in ("infeasible", "incomplete") and len(attractions) > 1:
-            opt_request = opt_request.model_copy(update={"allow_exclusions": True})
-            opt_result = optimize_itinerary(opt_request)
     except ValueError as exc:
         await _set_workflow_status(workflow_id, "failed")
         return {
