@@ -191,7 +191,7 @@ def get_curated_landmarks_for_city(city_name: str) -> list[dict[str, Any]]:
                 "longitude": lng,
                 "rating": rating,
                 "opening_hours_status": "not_verified",
-                "source": "curated_catalog",
+                "source": "curated_city_catalog",
                 "visit_duration_minutes": mins,
                 "city": city_name,
             }

@@ -186,7 +186,7 @@ async def research_attractions(state: TripWorkflowState) -> dict:
                 deduped.append(lm)
         if deduped:
             output["is_mock"] = False
-            output["fallback_source"] = "curated_catalog"
+            output["fallback_source"] = "curated_city_catalog"
     attractions = deduped
     output["attractions"] = [a.model_dump(mode="json") for a in attractions]
     async with async_session_factory() as session, session.begin():
