@@ -1,10 +1,14 @@
-import { apiFetch } from "../../../api/client";
+import { apiFetch, getTripToken } from "../../../api/client";
 import type {
   ChitraguptCommandResponse,
+  ChitraguptExecutedToolItem,
   ChitraguptMemorySnapshot,
   ChitraguptSessionResponse,
   ChitraguptToolExecuteResponse,
+  ChitraguptUIAction,
 } from "../types";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 export async function createChitraguptSession(payload: {
   trip_id?: string | null;
@@ -132,4 +136,91 @@ export async function executeChitraguptCommand(
 export async function getChitraguptMemory(query = "", limit = 20): Promise<ChitraguptMemorySnapshot> {
   const qs = new URLSearchParams({ query, limit: String(limit) }).toString();
   return apiFetch<ChitraguptMemorySnapshot>(`/api/chitragupt/memory?${qs}`);
+}
+
+export interface ChitraguptStreamCallbacks {
+  onStage?: (stage: { stage: string; label: string }) => void;
+  onTool?: (tool: ChitraguptExecutedToolItem) => void;
+  onUIAction?: (action: ChitraguptUIAction) => void;
+}
+
+export async function streamChitraguptCommand(
+  payload: {
+    text: string;
+    session_id?: string | null;
+    trip_id?: string | null;
+    current_page: string;
+    language_code: string;
+    origin?: string;
+    destination?: string;
+    source?: "text" | "voice";
+  },
+  sessionToken: string | null,
+  callbacks: ChitraguptStreamCallbacks = {}
+): Promise<ChitraguptCommandResponse> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (sessionToken) headers["X-Chitragupt-Session-Token"] = sessionToken;
+  if (payload.trip_id) {
+    const tripTok = getTripToken(payload.trip_id);
+    if (tripTok) headers["X-Trip-Access-Token"] = tripTok;
+  }
+
+  const res = await fetch(`${API_BASE}/api/chitragupt/command/stream`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      text: payload.text,
+      session_id: payload.session_id ?? null,
+      trip_id: payload.trip_id ?? null,
+      current_page: payload.current_page,
+      language_code: payload.language_code,
+      origin: payload.origin,
+      destination: payload.destination,
+      source: payload.source ?? "text",
+    }),
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Stream unavailable (${res.status})`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: ChitraguptCommandResponse | null = null;
+  let streamError: string | null = null;
+
+  const processBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of block.split("\n")) {
+      const line = rawLine.trimEnd();
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const parsed = JSON.parse(dataLines.join("\n"));
+    if (eventName === "stage") callbacks.onStage?.(parsed);
+    else if (eventName === "tool") callbacks.onTool?.(parsed);
+    else if (eventName === "ui_action") callbacks.onUIAction?.(parsed);
+    else if (eventName === "final") finalResult = parsed as ChitraguptCommandResponse;
+    else if (eventName === "error") streamError = String(parsed?.message ?? "Stream error");
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() ?? "";
+    for (const part of parts) {
+      if (part.trim()) processBlock(part);
+    }
+  }
+  if (buffer.trim()) processBlock(buffer);
+  if (streamError) throw new Error(streamError);
+  if (!finalResult) throw new Error("Command stream ended without final response.");
+  return finalResult;
 }

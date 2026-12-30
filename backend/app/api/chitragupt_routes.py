@@ -7,6 +7,8 @@ import hmac
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+import json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -391,6 +393,106 @@ async def run_chitragupt_command(
             origin=payload.origin,
             destination=payload.destination,
         )
+
+
+@chitragupt_router.post("/command/stream")
+async def stream_chitragupt_command(
+    payload: ChitraguptCommandRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> StreamingResponse:
+    """Real-time SSE stream emitting live stage, tool, ui_action, and final frames with zero polling lag."""
+    runtime = _get_runtime(request)
+
+    async def _sse_gen():
+        def _fmt(event_name: str, data: dict) -> str:
+            return f"event: {event_name}\ndata: {json.dumps(data, default=str)}\n\n"
+
+        yield _fmt("stage", {"stage": "parsing", "label": "Understanding request & family constraints..."})
+        async with session.begin():
+            trip: Trip | None = None
+            run: WorkflowRun | None = None
+            if payload.trip_id is not None:
+                trip = await session.get(Trip, payload.trip_id)
+                if trip is None:
+                    yield _fmt("error", {"message": "Trip not found"})
+                    return
+                _require_trip_access(request, trip)
+                run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
+
+            cg_session: ChitraguptSession | None = None
+            session_access_token: str | None = request.headers.get(SESSION_TOKEN_HEADER)
+            if payload.session_id is not None:
+                cg_session = await session.get(ChitraguptSession, payload.session_id)
+                if cg_session is not None:
+                    if session_access_token:
+                        _require_cg_session_access(request, cg_session)
+                    else:
+                        cg_session = None
+
+            if cg_session is None or cg_session.status != "active" or not session_access_token:
+                import secrets
+                from datetime import datetime, timedelta, timezone
+                from uuid import uuid4
+                from app.core.config import settings
+
+                now = datetime.now(timezone.utc)
+                session_access_token = secrets.token_urlsafe(32)
+                cg_session = ChitraguptSession(
+                    id=uuid4(),
+                    trip_id=trip.id if trip else None,
+                    conversation_id=None,
+                    interaction_id=None,
+                    model=settings.gemini_live_model,
+                    voice=settings.gemini_live_voice,
+                    language_code=payload.language_code,
+                    current_page=payload.current_page,
+                    status="active",
+                    session_token_hash=_hash_token(session_access_token),
+                    client_token_expires_at=now + timedelta(seconds=settings.gemini_live_session_ttl_seconds),
+                    created_at=now,
+                )
+                session.add(cg_session)
+                await session.flush()
+            else:
+                if trip is not None and cg_session.trip_id is None:
+                    cg_session.trip_id = trip.id
+                cg_session.current_page = payload.current_page
+                cg_session.language_code = payload.language_code
+
+            yield _fmt("stage", {"stage": "executing", "label": "Orchestrating Plan & Launch stages, LangGraph & AutoGen..."})
+
+            res = await execute_chitragupt_command(
+                session=session,
+                cg_session=cg_session,
+                session_access_token=session_access_token,
+                text=payload.text,
+                trip=trip,
+                run=run,
+                runtime=runtime,
+                current_page=payload.current_page,
+                language_code=payload.language_code,
+                source=payload.source,
+                origin=payload.origin,
+                destination=payload.destination,
+            )
+
+        # Emit each tool and UI action sequentially for smooth live UI replay with zero manual refresh
+        for tool in res.executed_tools:
+            yield _fmt("tool", tool.model_dump(mode="json"))
+        for action in res.ui_actions:
+            yield _fmt("ui_action", action.model_dump(mode="json"))
+        yield _fmt("final", res.model_dump(mode="json"))
+
+    return StreamingResponse(
+        _sse_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @chitragupt_router.get("/memory")

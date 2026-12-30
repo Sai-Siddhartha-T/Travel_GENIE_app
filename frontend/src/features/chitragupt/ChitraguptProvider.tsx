@@ -22,6 +22,7 @@ import {
   createChitraguptSession,
   executeChitraguptCommand,
   executeChitraguptTool,
+  streamChitraguptCommand,
   syncChitraguptTranscript,
 } from "./api/chitraguptApi";
 import type {
@@ -548,23 +549,59 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Autonomous multi-step command engine (works on /, /plan, and /trips/:tripId/* even with voice off!)
+      // Autonomous multi-step command engine with zero-refresh SSE streaming (falls back to JSON endpoint)
       appendTranscript("user", q, "text", true);
       setState("executing_task");
       try {
         const liveSess = sessionRef.current;
         const cmdSess = commandSessionRef.current;
-        const res = await executeChitraguptCommand(
-          {
-            text: q,
-            session_id: liveSess?.session_id ?? cmdSess?.sessionId ?? null,
-            trip_id: activeTripId,
-            current_page: location.pathname,
-            language_code: lang,
-            source: "text",
-          },
-          liveSess?.session_access_token ?? cmdSess?.sessionToken ?? null
-        );
+        const cmdPayload = {
+          text: q,
+          session_id: liveSess?.session_id ?? cmdSess?.sessionId ?? null,
+          trip_id: activeTripId,
+          current_page: location.pathname,
+          language_code: lang,
+          source: "text" as const,
+        };
+        const tok = liveSess?.session_access_token ?? cmdSess?.sessionToken ?? null;
+        let streamedTools = false;
+        let streamedActions = false;
+
+        let res;
+        try {
+          res = await streamChitraguptCommand(cmdPayload, tok, {
+            onStage: () => {
+              setState("executing_task");
+            },
+            onTool: (t) => {
+              streamedTools = true;
+              const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+              setToolActivity((prev) => [
+                {
+                  id: t.audit_id || makeId("cmd"),
+                  toolName: t.tool_name,
+                  status: (
+                    t.status === "awaiting_confirmation" ||
+                    t.status === "failed" ||
+                    t.status === "blocked"
+                      ? t.status
+                      : "succeeded"
+                  ) as ChitraguptToolActivity["status"],
+                  summary: t.summary,
+                  timestamp: ts,
+                },
+                ...prev,
+              ].slice(0, 18));
+            },
+            onUIAction: (act) => {
+              streamedActions = true;
+              applyUIAction(act);
+            },
+          });
+        } catch {
+          res = await executeChitraguptCommand(cmdPayload, tok);
+        }
+
         commandSessionRef.current = {
           sessionId: res.session_id,
           sessionToken: res.session_access_token,
@@ -577,7 +614,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           persistPlanDraftSelections(res.plan_draft);
         }
 
-        if (res.executed_tools.length > 0) {
+        if (!streamedTools && res.executed_tools.length > 0) {
           const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
           setToolActivity((prev) => [
             ...res.executed_tools.map((t) => ({
@@ -597,13 +634,17 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           ].slice(0, 18));
         }
 
-        for (const act of res.ui_actions) {
-          applyUIAction(act);
+        if (!streamedActions) {
+          for (const act of res.ui_actions) {
+            applyUIAction(act);
+          }
         }
 
         const effectiveTripId = res.trip_id ?? activeTripId;
         if (effectiveTripId) {
-          void queryClient.invalidateQueries({ queryKey: ["trip-conversation", effectiveTripId] });
+          for (const k of ["trip", "trip-itinerary", "trip-transport", "trip-hotels", "trip-restaurants", "trip-conversation"]) {
+            void queryClient.invalidateQueries({ queryKey: [k, effectiveTripId] });
+          }
         }
 
         appendTranscript("assistant", res.reply, "text", true);

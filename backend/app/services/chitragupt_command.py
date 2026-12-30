@@ -134,6 +134,43 @@ def _extract_dates(text: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _extract_budget_splits(text: str) -> dict[str, int]:
+    """Extract explicit 4-way Plan & Launch budgets like 'travel ₹10,000, hotel ₹12,000, food ₹9,000, misc ₹5,000'."""
+    splits: dict[str, int] = {}
+    for label, key in (
+        (r"travel", "travel_budget_inr"),
+        (r"(?:hotel|stay)", "hotel_budget_inr"),
+        (r"(?:food|dining|cafe[s]?)", "food_budget_inr"),
+        (r"(?:misc|miscellaneous|local)", "misc_budget_inr"),
+    ):
+        m = re.search(rf"{label}\s*(?:budget)?\s*(?:is|of|:)?\s*₹?\s*([\d,]+)", text, flags=re.IGNORECASE)
+        if m:
+            val = int(m.group(1).replace(",", ""))
+            if 500 <= val <= 500000:
+                splits[key] = val
+    return splits
+
+
+def _extract_constraints(text: str) -> list[str]:
+    lower = text.lower()
+    found: list[str] = []
+    if "middle class" in lower or "middle-class" in lower:
+        found.append("middle_class_family")
+    if "family" in lower or "kids" in lower or "children" in lower:
+        found.append("family_friendly")
+    if "pure veg" in lower or "vegetarian" in lower or "veg dining" in lower:
+        found.append("pure_veg")
+    if "no overnight bus" in lower or "avoid overnight bus" in lower:
+        found.append("no_overnight_bus")
+    if "ac train" in lower or "3a" in lower or "2a" in lower:
+        found.append("ac_train")
+    if "relaxed" in lower or "low walking" in lower or "comfortable pace" in lower:
+        found.append("relaxed_pace")
+    if "breakfast" in lower:
+        found.append("breakfast_included")
+    return found
+
+
 def _extract_mode(text: str) -> str | None:
     lower = text.lower()
     if any(w in lower for w in ("flight", "air", "plane", "fly")):
@@ -204,7 +241,10 @@ async def _fallback_plan_tools(
     origin, dest = _extract_route(text, trip)
     budget = _extract_budget_inr(text)
     dep_s, ret_s = _extract_dates(text)
-    pax_m = re.search(r"(\d+)\s*(?:people|persons|travellers|travelers|pax|guests)", lower)
+    pax_m = re.search(
+        r"(\d+)\s*(?:family\s*members?|members?|people|persons|travellers|travelers|pax|guests)",
+        lower,
+    )
     pax = int(pax_m.group(1)) if pax_m else None
     mode = _extract_mode(text)
     draft = dict(cg_session.plan_draft_json or {}) if cg_session else {}
@@ -217,6 +257,8 @@ async def _fallback_plan_tools(
         plan.append(("recall_user_memories", {"query": text, "limit": 8}))
 
     # Multi-turn Plan & Launch draft filling & autonomous orchestration
+    budget_splits = _extract_budget_splits(text)
+    constraints = _extract_constraints(text)
     is_plan_or_book_intent = (
         any(w in lower for w in ("book", "plan", "launch", "start trip", "complete all", "go ahead", "proceed"))
         or bool(dep_s and ret_s)
@@ -241,6 +283,10 @@ async def _fallback_plan_tools(
             updates["travellers"] = pax
         if budget is not None:
             updates["total_budget_inr"] = budget
+        if budget_splits:
+            updates.update(budget_splits)
+        if constraints:
+            updates["constraints"] = constraints
         if mode is not None:
             updates["intercity_mode"] = mode
 
@@ -466,7 +512,25 @@ async def execute_chitragupt_command(
                             "summary": tool_res.confirmation_summary or {},
                             "confirmationToken": tool_res.confirmation_token,
                         }
-                        final_reply = tool_res.confirmation_prompt or f"Please confirm {tname.replace('_', ' ')} to proceed."
+                        launch_item = next(
+                            (e for e in executed_tools if e.tool_name == "launch_plan_and_orchestrate" and e.status == "succeeded"),
+                            None,
+                        )
+                        conf_prompt = tool_res.confirmation_prompt or f"Please confirm {tname.replace('_', ' ')} to proceed."
+                        if launch_item and launch_item.result.get("launched"):
+                            lr = launch_item.result
+                            sel_t = lr.get("selected_transport") or {}
+                            sel_h = lr.get("selected_hotel") or {}
+                            final_reply = (
+                                f"Orchestrated **{lr['origin']} → {lr['destination']}** "
+                                f"({lr['departure_date']} to {lr['return_date']}, {lr['travellers']} travellers).\n"
+                                f"- **Transport:** {sel_t.get('title', 'Selected')} (₹{sel_t.get('priceInr', 0):,})\n"
+                                f"- **Hotel:** {sel_h.get('name', 'Selected')} (₹{sel_h.get('totalStayInr', 0):,})\n"
+                                f"- **Package Total:** **₹{lr['package_total_inr']:,}** (within ₹{int(lr['total_budget_inr']):,} budget)\n\n"
+                                f"{conf_prompt}"
+                            )
+                        else:
+                            final_reply = conf_prompt
                         hitl_paused = True
 
                     tool_response_parts.append(

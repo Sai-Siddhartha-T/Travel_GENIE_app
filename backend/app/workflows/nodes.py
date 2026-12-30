@@ -18,6 +18,7 @@ from app.agents.attraction_research import (
     AttractionResearchInput,
 )
 from app.core.config import settings
+from app.db.city_landmarks import get_curated_landmarks_for_city
 from app.db.engine import async_session_factory
 from app.db.models.trip import Trip
 from app.db.models.trip_attraction import TripAttraction
@@ -175,6 +176,17 @@ async def research_attractions(state: TripWorkflowState) -> dict:
         if attraction.place_id not in seen_ids:
             seen_ids.add(attraction.place_id)
             deduped.append(attraction)
+    # In live environments, fall back cleanly to our verified 20-city landmark catalog
+    # when external Google Places / SerpApi returns zero results or rate-limits.
+    if not deduped and settings.environment != "test":
+        for raw_lm in get_curated_landmarks_for_city(request.destination):
+            lm = Attraction.model_validate(raw_lm)
+            if lm.place_id not in seen_ids:
+                seen_ids.add(lm.place_id)
+                deduped.append(lm)
+        if deduped:
+            output["is_mock"] = False
+            output["fallback_source"] = "curated_catalog"
     attractions = deduped
     output["attractions"] = [a.model_dump(mode="json") for a in attractions]
     async with async_session_factory() as session, session.begin():

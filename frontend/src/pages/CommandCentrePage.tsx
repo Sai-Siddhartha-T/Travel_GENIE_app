@@ -63,7 +63,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
     refetchInterval: (query) => {
       if (query.state.error) return false;
       const st = query.state.data?.workflow?.workflow_status;
-      return st && TERMINAL_STATES.has(st) ? false : 2500;
+      return st && TERMINAL_STATES.has(st) ? false : 1000;
     },
   });
 
@@ -71,9 +71,21 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
     queryKey: ["trip-itinerary", tripId],
     queryFn: () => getTripItinerary(tripId),
     enabled: Boolean(tripId),
+    refetchInterval: () => {
+      const st = tripQuery.data?.workflow?.workflow_status;
+      return st && TERMINAL_STATES.has(st) ? false : 1500;
+    },
   });
 
   const trip = tripQuery.data;
+
+  // Automatically hydrate itinerary immediately when workflow finishes without requiring manual refresh
+  useEffect(() => {
+    const st = trip?.workflow?.workflow_status;
+    if (st === "awaiting_review" || st === "completed") {
+      void itineraryQuery.refetch();
+    }
+  }, [trip?.workflow?.workflow_status]);
 
   const transportQuery = useQuery({
     queryKey: ["trip-transport", tripId],

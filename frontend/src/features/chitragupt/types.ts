@@ -49,6 +49,15 @@ export interface ChitraguptPlanDraft {
   misc_budget?: number;
   intercity_mode?: "FLIGHT" | "RAIL" | "BUS" | "DRIVE";
   interests?: string[];
+  constraints?: string[];
+  selected_food_ids?: string[];
+  selected_food_items?: Array<{
+    id: string;
+    name: string;
+    category: string;
+    rating: number;
+    daily_est_inr: number;
+  }>;
   day_places?: Record<string, string[]>;
   selected_transport?: Record<string, unknown>;
   selected_hotel?: Record<string, unknown>;

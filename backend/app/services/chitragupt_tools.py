@@ -9,6 +9,7 @@ cancellation, and refund).
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, timezone
 import hashlib
 import hmac
@@ -25,7 +26,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.specialists import SpecialistKind, SpecialistRequest, run_bounded_specialist
+from app.agents.specialists import (
+    AttractionSummary,
+    BudgetAnalysisContext,
+    CostSummary,
+    DestinationResearchContext,
+    ItineraryAnalysisContext,
+    SpecialistKind,
+    SpecialistRequest,
+    run_bounded_specialist,
+)
 from app.core.config import settings
 from app.db.catalog_db import (
     TWENTY_CITIES,
@@ -34,6 +44,7 @@ from app.db.catalog_db import (
     query_hotels,
     query_travel_modes,
 )
+from app.db.city_landmarks import get_landmark_names_for_city
 from app.db.models.booking import BookingAuthorization, BookingProposal, BookingRecord
 from app.db.models.chitragupt import ChitraguptSession, ChitraguptToolAuditLog
 from app.db.models.itinerary_version import ItineraryVersion
@@ -269,6 +280,10 @@ class UpdatePlanDraftArgs(BaseModel):
     intercity_mode: str | None = Field(default=None, description="FLIGHT, RAIL, BUS, or DRIVE")
     interests: list[str] | None = Field(default=None)
     day_places: list[str] | None = Field(default=None, description="Optional list of attraction names to distribute across days")
+    constraints: list[str] | None = Field(
+        default=None,
+        description="Optional constraints e.g. middle_class_family, family_friendly, pure_veg, no_overnight_bus, relaxed_pace, breakfast_included",
+    )
     step: int | None = Field(default=None, ge=0, le=5, description="Optional target wizard step 0=Cities, 1=Dates, 2=Travellers, 3=Budget&Mode, 4=Places, 5=Review")
 
 
@@ -280,8 +295,14 @@ class LaunchPlanArgs(BaseModel):
     return_date: date | None = Field(default=None, description="Required YYYY-MM-DD. NEVER invent if user did not specify!")
     travellers: int | None = Field(default=None, ge=1, le=50)
     total_budget_inr: int | None = Field(default=None, ge=1000)
+    travel_budget_inr: int | None = Field(default=None, ge=0)
+    hotel_budget_inr: int | None = Field(default=None, ge=0)
+    food_budget_inr: int | None = Field(default=None, ge=0)
+    misc_budget_inr: int | None = Field(default=None, ge=0)
     intercity_mode: str | None = Field(default=None, description="FLIGHT, RAIL, BUS, or DRIVE")
     interests: list[str] | None = Field(default=None)
+    day_places: list[str] | None = Field(default=None)
+    constraints: list[str] | None = Field(default=None)
 
 
 class ToolSpec:
@@ -736,30 +757,35 @@ async def _h_modify_itinerary(
 async def _h_run_specialist_analysis(
     args: SpecialistAnalysisArgs, session: AsyncSession, trip: Trip | None, _rt: WorkflowRuntime | None, _sess: ChitraguptSession
 ):
-    active_trip, run = await _load_trip_and_run(session, trip.id if trip else None)
+    active_trip, _run = await _load_trip_and_run(session, trip.id if trip else None)
+    if args.specialist_kind == "destination_research":
+        ctx: Any = DestinationResearchContext(
+            trip_id=active_trip.id,
+            destination=active_trip.destination,
+            interests=list(active_trip.interests or []),
+            attractions=[],
+        )
+    elif args.specialist_kind == "budget_analysis":
+        ctx = BudgetAnalysisContext(
+            trip_id=active_trip.id,
+            travellers=active_trip.travellers,
+            budget=float(active_trip.budget),
+            currency=active_trip.currency,
+            budget_fit="unknown",
+            costs=[],
+        )
+    else:
+        ctx = ItineraryAnalysisContext(
+            trip_id=active_trip.id,
+            stops=[],
+            routes=[],
+            day_windows=[],
+        )
     req = SpecialistRequest(
-        kind=args.specialist_kind,
-        context={
-            "trip_id": str(active_trip.id),
-            "destination": active_trip.destination,
-            "interests": list(active_trip.interests or []),
-            "attractions": [],
-            "focus_note": args.focus_note,
-        }
-        if args.specialist_kind == "destination_research"
-        else {
-            "trip_id": str(active_trip.id),
-            "total_budget": float(active_trip.budget),
-            "currency": active_trip.currency,
-            "travellers": active_trip.travellers,
-        }
-        if args.specialist_kind == "budget_analysis"
-        else {
-            "trip_id": str(active_trip.id),
-            "stops": [],
-            "routes": [],
-            "day_windows": [],
-        },
+        trip_id=active_trip.id,
+        specialist=args.specialist_kind,
+        user_question=args.focus_note or f"Run {args.specialist_kind} for {active_trip.destination}",
+        context=ctx,
     )
     result = await run_bounded_specialist(req)
     return (
@@ -1050,12 +1076,16 @@ def _enrich_plan_draft(
     draft = dict(current or {})
     for key in (
         "origin", "destination", "departure_date", "return_date",
-        "travellers", "intercity_mode", "interests",
+        "travellers", "intercity_mode", "interests", "constraints",
     ):
         val = updates.get(key)
         if val is not None and val != "":
             if isinstance(val, date):
                 draft[key] = val.isoformat()
+            elif key == "constraints":
+                existing = list(draft.get("constraints") or [])
+                merged = list(dict.fromkeys([*existing, *[str(c).strip().lower() for c in val if str(c).strip()]]))
+                draft["constraints"] = merged
             elif key == "intercity_mode":
                 norm = str(val).strip().upper()
                 if norm in ("TRAIN", "RAILWAY", "RAILWAYS", "IRCTC"):
@@ -1071,15 +1101,12 @@ def _enrich_plan_draft(
             else:
                 draft[key] = val
 
-    # Budget allocation
-    if updates.get("total_budget_inr"):
-        tot = int(updates["total_budget_inr"])
-        draft["total_budget_inr"] = tot
-        draft["travel_budget"] = updates.get("travel_budget_inr") or round(tot * 0.40)
-        draft["hotel_budget"] = updates.get("hotel_budget_inr") or round(tot * 0.33)
-        draft["food_budget"] = updates.get("food_budget_inr") or round(tot * 0.17)
-        draft["misc_budget"] = updates.get("misc_budget_inr") or max(0, tot - draft["travel_budget"] - draft["hotel_budget"] - draft["food_budget"])
-    else:
+    # Budget allocation (preserve exact 4-way splits when supplied!)
+    has_explicit_split = any(
+        updates.get(k) is not None
+        for k in ("travel_budget_inr", "hotel_budget_inr", "food_budget_inr", "misc_budget_inr")
+    )
+    if has_explicit_split:
         for src_k, dst_k in (
             ("travel_budget_inr", "travel_budget"),
             ("hotel_budget_inr", "hotel_budget"),
@@ -1088,10 +1115,17 @@ def _enrich_plan_draft(
         ):
             if updates.get(src_k) is not None:
                 draft[dst_k] = int(updates[src_k])
-        if any(k in draft for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")):
-            draft["total_budget_inr"] = sum(
-                int(draft.get(k, 0)) for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")
-            )
+        split_sum = sum(
+            int(draft.get(k, 0)) for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")
+        )
+        draft["total_budget_inr"] = int(updates.get("total_budget_inr") or split_sum)
+    elif updates.get("total_budget_inr"):
+        tot = int(updates["total_budget_inr"])
+        draft["total_budget_inr"] = tot
+        draft["travel_budget"] = round(tot * 0.40)
+        draft["hotel_budget"] = round(tot * 0.33)
+        draft["food_budget"] = round(tot * 0.17)
+        draft["misc_budget"] = max(0, tot - draft["travel_budget"] - draft["hotel_budget"] - draft["food_budget"])
 
     # Calculate duration & nights
     duration_days = 0
@@ -1108,18 +1142,32 @@ def _enrich_plan_draft(
         except ValueError:
             pass
 
-    # Auto-pick catalog transport, hotel, and day-wise places when route is known
+    # Auto-pick catalog transport, family-friendly hotel, veg/family food & day-wise places
     origin = draft.get("origin")
     dest = draft.get("destination")
     pax = int(draft.get("travellers") or 2)
     mode = str(draft.get("intercity_mode") or "FLIGHT").upper()
+    constraints_set = {str(c).lower() for c in (draft.get("constraints") or [])}
+    is_family = bool(constraints_set & {"family_friendly", "middle_class_family", "kids"})
+    no_overnight_bus = "no_overnight_bus" in constraints_set
+    ac_train = "ac_train" in constraints_set
+    pure_veg = "pure_veg" in constraints_set
 
     if origin and dest:
         if mode != "DRIVE":
             travel_opts = query_travel_modes(origin=origin, destination=dest)
+            if no_overnight_bus:
+                travel_opts = [t for t in travel_opts if str(t.get("mode_type", "")).upper() != "BUS"] or travel_opts
             mode_opts = [t for t in travel_opts if str(t.get("mode_type", "")).upper() == mode] or travel_opts
             t_budget = draft.get("travel_budget")
             fitting = [t for t in mode_opts if (t["price_inr"] * pax) <= t_budget] if t_budget else mode_opts
+            if ac_train and mode == "RAIL" and fitting:
+                ac_opts = [
+                    t for t in fitting
+                    if any(k in f"{t.get('cabin_class','')} {t.get('tier','')} {t.get('provider_name','')}".upper() for k in ("AC", "3A", "2A", "1A", "CC", "EC"))
+                ]
+                if ac_opts:
+                    fitting = ac_opts
             chosen_t = (
                 min(fitting, key=lambda x: x["price_inr"])
                 if fitting
@@ -1138,10 +1186,30 @@ def _enrich_plan_draft(
                     "providerName": chosen_t["provider_name"],
                     "serviceCode": chosen_t["service_code"],
                 }
+            elif mode == "RAIL":
+                est_fare = 680 * pax
+                draft["selected_transport"] = {
+                    "id": f"rail-family-{origin.lower()}-{dest.lower()}",
+                    "title": f"IRCTC Superfast Express (3A AC) • {origin} → {dest}",
+                    "subtitle": "FAMILY 3A AC • Reserved Berths • Daytime/Short Route",
+                    "duration": "6h 15m",
+                    "priceInr": est_fare,
+                    "imageUrl": f"/cities/{dest.lower()}/place-1.jpg",
+                    "mode": "RAIL",
+                    "providerName": "IRCTC Railways",
+                    "serviceCode": "3A-AC",
+                }
 
         hotels = query_hotels(city=dest)
         h_budget = draft.get("hotel_budget")
         h_fitting = [h for h in hotels if (h["nightly_inr"] * nights) <= h_budget] if h_budget else hotels
+        if is_family and h_fitting:
+            non_hostels = [
+                h for h in h_fitting
+                if not any(bad in h["hotel_name"].lower() for bad in ("backpacker", "hostel", "dorm"))
+            ]
+            if non_hostels:
+                h_fitting = non_hostels
         chosen_h = (
             max(h_fitting, key=lambda x: float(x.get("star_rating", 0)))
             if h_fitting
@@ -1158,20 +1226,44 @@ def _enrich_plan_draft(
                 "imageUrl": chosen_h["image_url"],
             }
 
-        # Populate day-wise places from iconic city landmarks (+ curated food cafes)
+        foods = query_food_cafes(city=dest)
+        daily_food_cap = round(int(draft.get("food_budget") or 6000) / max(1, duration_days or 3))
+        food_fitting = [
+            f for f in foods
+            if max(200, round((f["avg_cost_for_two_inr"] / 2) * pax)) <= daily_food_cap
+        ] or foods[:3]
+        if pure_veg:
+            veg_picks = [
+                f for f in food_fitting
+                if any(k in f"{f['name']} {f['category']} {f.get('signature_dish','')}".lower() for k in ("thali", "veg", "dining hall", "cafe", "tea", "street food", "coffee", "dairy", "sweet"))
+                and "meat" not in f"{f['name']} {f.get('signature_dish','')}".lower()
+            ]
+            if veg_picks:
+                food_fitting = veg_picks
+        draft["selected_food_ids"] = [str(f["id"]) for f in food_fitting[:3]]
+        draft["selected_food_items"] = [
+            {
+                "id": str(f["id"]),
+                "name": f["name"],
+                "category": f["category"],
+                "rating": f.get("rating", 4.5),
+                "daily_est_inr": max(200, round((f["avg_cost_for_two_inr"] / 2) * pax)),
+            }
+            for f in food_fitting[:3]
+        ]
+
         if updates.get("day_places"):
             pool = list(updates["day_places"])
         elif not draft.get("day_places") or (
             draft.get("day_places")
             and all(
-                p in {f["name"] for f in query_food_cafes(city=dest)}
+                p in {f["name"] for f in foods}
                 for plist in (draft.get("day_places") or {}).values()
                 for p in (plist or [])
             )
         ):
-            landmarks = _CITY_TOP_LANDMARKS.get(dest.lower(), [])
-            foods = query_food_cafes(city=dest)
-            pool = list(landmarks) + [f["name"] for f in foods[:2]]
+            landmarks = get_landmark_names_for_city(dest) or _CITY_TOP_LANDMARKS.get(dest.lower(), [])
+            pool = list(landmarks) + [f["name"] for f in food_fitting[:2]]
         else:
             pool = []
         if pool:
@@ -1327,29 +1419,60 @@ async def _h_launch_plan_and_orchestrate(
     cg_session.trip_id = created_trip.id
     await session.flush()
 
-    # 2. Run AutoGen multi-agent specialists in sequence (destination research + budget analysis)
-    agent_reports: dict[str, Any] = {}
-    for kind in ("destination_research", "budget_analysis"):
-        try:
-            s_req = SpecialistRequest(
-                kind=kind,  # type: ignore[arg-type]
-                context=(
-                    {"trip_id": str(created_trip.id), "destination": dest, "interests": interests, "attractions": []}
-                    if kind == "destination_research"
-                    else {"trip_id": str(created_trip.id), "total_budget": tot_budget, "currency": "INR", "travellers": pax}
-                ),
-            )
-            s_res = await run_bounded_specialist(s_req)
-            agent_reports[kind] = s_res.model_dump(mode="json") if hasattr(s_res, "model_dump") else {"status": "completed"}
-        except Exception as exc:  # noqa: BLE001
-            agent_reports[kind] = {"status": "degraded", "note": str(exc)[:120]}
-
-    # 3. Compute package total from selected catalog transport + hotel and create Booking Proposal
+    # 2. Run AutoGen multi-agent specialists in PARALLEL (destination research + budget analysis)
     sel_t = draft.get("selected_transport") or {}
     sel_h = draft.get("selected_hotel") or {}
     t_amt = int(sel_t.get("priceInr") or 0)
     h_amt = int(sel_h.get("totalStayInr") or 0)
     pkg_total = max(1, t_amt + h_amt) if (t_amt + h_amt) > 0 else max(1, int(tot_budget * 0.65))
+    flat_landmarks = [
+        AttractionSummary(name=p, category="landmark", source="curated_catalog")
+        for plist in (draft.get("day_places") or {}).values()
+        for p in (plist or [])
+    ][:8]
+
+    async def _run_one_specialist(kind: str) -> tuple[str, dict[str, Any]]:
+        try:
+            ctx: Any = (
+                DestinationResearchContext(
+                    trip_id=created_trip.id,
+                    destination=dest,
+                    interests=interests,
+                    attractions=flat_landmarks,
+                )
+                if kind == "destination_research"
+                else BudgetAnalysisContext(
+                    trip_id=created_trip.id,
+                    travellers=pax,
+                    budget=tot_budget,
+                    currency="INR",
+                    budget_fit="within_budget" if pkg_total <= tot_budget else "over_budget",
+                    estimated_total=float(pkg_total),
+                    costs=[
+                        CostSummary(category="transport", amount_paise=max(0, t_amt) * 100, provenance="quoted"),
+                        CostSummary(category="hotel", amount_paise=max(0, h_amt) * 100, provenance="quoted"),
+                    ],
+                )
+            )
+            s_req = SpecialistRequest(
+                trip_id=created_trip.id,
+                specialist=kind,  # type: ignore[arg-type]
+                user_question=f"Analyze {origin} to {dest} trip ({pax} pax, budget ₹{int(tot_budget):,}, constraints: {', '.join(draft.get('constraints') or []) or 'standard'})",
+                context=ctx,
+                timeout_seconds=25.0,
+            )
+            s_res = await run_bounded_specialist(s_req)
+            return kind, (s_res.model_dump(mode="json") if hasattr(s_res, "model_dump") else {"status": "completed"})
+        except Exception as exc:  # noqa: BLE001
+            return kind, {"status": "degraded", "note": str(exc)[:120]}
+
+    pairs = await asyncio.gather(
+        _run_one_specialist("destination_research"),
+        _run_one_specialist("budget_analysis"),
+    )
+    agent_reports = dict(pairs)
+
+    # 3. Create authoritative Booking Proposal for the combined chosen travel + stay package
     proposal = await create_booking_proposal(
         session,
         trip_id=created_trip.id,

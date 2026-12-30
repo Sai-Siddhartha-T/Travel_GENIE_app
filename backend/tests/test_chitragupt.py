@@ -655,6 +655,8 @@ def test_chitragupt_shimla_amritsar_autonomous_plan_and_launch() -> None:
         assert launch_res["selected_hotel"]["name"]
         assert "langgraph_workflow" in launch_res["agents_executed"]
         assert "autogen_budget_analysis" in launch_res["agents_executed"]
+        assert launch_res["agent_reports"]["destination_research"].get("status") != "degraded", launch_res["agent_reports"]
+        assert launch_res["agent_reports"]["budget_analysis"].get("status") != "degraded", launch_res["agent_reports"]
         assert d3["pending_confirmation"] is None  # HITL authorization NOT auto-executed!
 
         # Verify authoritative trip status is live in PostgreSQL
@@ -665,3 +667,74 @@ def test_chitragupt_shimla_amritsar_autonomous_plan_and_launch() -> None:
         assert st.status_code == 200
         assert st.json()["origin"] == "Shimla"
         assert st.json()["destination"] == "Amritsar"
+
+
+def test_single_shot_jaipur_udaipur_family_sse() -> None:
+    """Single-shot command covers all 6 Plan & Launch stages, 4-way budget split, family constraints & SSE streaming."""
+    import json as _json
+
+    cmd = (
+        "Plan and launch a complete 4-day middle-class family trip from Jaipur to Udaipur "
+        "from 2027-02-12 to 2027-02-15 for 4 family members (2 adults, 2 kids) with a total budget of ₹36,000 "
+        "(travel ₹10,000, hotel ₹12,000, food ₹9,000, misc ₹5,000). Use AC train (no overnight bus), "
+        "pick a clean family-friendly value hotel with breakfast, pure vegetarian heritage dining, "
+        "relaxed pace, and prepare the booking proposal."
+    )
+    with TestClient(app) as client:
+        with client.stream(
+            "POST",
+            "/api/chitragupt/command/stream",
+            json={"text": cmd, "current_page": "/", "language_code": "en", "source": "text"},
+        ) as resp:
+            assert resp.status_code == 200
+            assert "text/event-stream" in resp.headers.get("content-type", "")
+            raw = resp.read().decode("utf-8")
+
+        events: list[tuple[str, dict]] = []
+        for block in raw.split("\n\n"):
+            if not block.strip():
+                continue
+            ev_name = "message"
+            data_str = ""
+            for line in block.splitlines():
+                if line.startswith("event:"):
+                    ev_name = line[6:].strip()
+                elif line.startswith("data:"):
+                    data_str += line[5:].strip()
+            if data_str:
+                events.append((ev_name, _json.loads(data_str)))
+
+        ev_names = {e[0] for e in events}
+        assert "stage" in ev_names
+        assert "tool" in ev_names
+        assert "ui_action" in ev_names
+        assert "final" in ev_names
+
+        final_data = next(d for name, d in events if name == "final")
+        draft = final_data["plan_draft"]
+        assert draft["origin"] == "Jaipur"
+        assert draft["destination"] == "Udaipur"
+        assert draft["departure_date"] == "2027-02-12"
+        assert draft["return_date"] == "2027-02-15"
+        assert draft["travellers"] == 4
+        assert draft["travel_budget"] == 10000
+        assert draft["hotel_budget"] == 12000
+        assert draft["food_budget"] == 9000
+        assert draft["misc_budget"] == 5000
+        assert draft["total_budget_inr"] == 36000
+        assert draft["intercity_mode"] == "RAIL"
+        assert "family_friendly" in draft["constraints"]
+        assert "pure_veg" in draft["constraints"]
+        assert "no_overnight_bus" in draft["constraints"]
+        assert "hostel" not in draft["selected_hotel"]["name"].lower()
+        assert "backpacker" not in draft["selected_hotel"]["name"].lower()
+        assert len(draft["selected_food_ids"]) >= 1
+        flat_places = [p for plist in draft["day_places"].values() for p in plist]
+        assert any("City Palace" in p or "Lake Pichola" in p for p in flat_places)
+
+        launch = next(t for t in final_data["executed_tools"] if t["tool_name"] == "launch_plan_and_orchestrate")["result"]
+        assert launch["launched"] is True
+        assert launch["proposal_id"]
+        assert launch["agent_reports"]["destination_research"].get("status") != "degraded"
+        assert launch["agent_reports"]["budget_analysis"].get("status") != "degraded"
+        assert final_data["pending_confirmation"] is None  # HITL NOT auto-executed!
