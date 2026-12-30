@@ -6,8 +6,11 @@ import {
   FolderUp,
   History,
   MessageSquarePlus,
+  Mic,
+  PhoneOff,
   Send,
   Sparkles,
+  Square,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -16,6 +19,8 @@ import { getConversation, postConversationMessage } from "../../../api/trips";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
 import { ErrorState, LoadingState } from "../../../components/ui/StatusStates";
+import { AudioWaveform } from "../../chitragupt/components/AudioWaveform";
+import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
 import type { ItineraryProposal, TripResponse } from "../../../types/api";
 
 interface AttachedDocument {
@@ -79,6 +84,7 @@ interface AssistantPanelProps {
 }
 
 export function AssistantPanel({ trip }: AssistantPanelProps) {
+  const chitragupt = useChitragupt();
   const [input, setInput] = useState("");
   const [modelChoice, setModelChoice] = useState<LlmChoice>("auto");
   const [activeThreadId, setActiveThreadId] = useState<string>("trip-main");
@@ -482,9 +488,41 @@ export function AssistantPanel({ trip }: AssistantPanelProps) {
                 Ask anything — trip planning, local food, packing lists, or general questions. All conversations are saved automatically.
               </p>
             </div>
-            <span className="rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent">
-              {modelChoice.toUpperCase()}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {chitragupt.state === "disconnected" || chitragupt.state === "error" ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void chitragupt.startVoiceSession()}
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  Speak to Chitragupt
+                </Button>
+              ) : (
+                <div className="flex items-center gap-2 rounded-full border border-white/50 bg-white/30 px-2.5 py-1">
+                  <AudioWaveform level={chitragupt.audioLevel} state={chitragupt.state} compact />
+                  <button
+                    type="button"
+                    onClick={chitragupt.interruptAssistant}
+                    aria-label="Interrupt Chitragupt"
+                    className="rounded p-1 hover:bg-white/40"
+                  >
+                    <Square className="h-3 w-3 text-slate-950" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void chitragupt.stopVoiceSession()}
+                    aria-label="End voice session"
+                    className="rounded p-1 text-rose-800 hover:bg-white/40"
+                  >
+                    <PhoneOff className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+              <span className="rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent">
+                {modelChoice.toUpperCase()}
+              </span>
+            </div>
           </div>
 
           {historyQuery.isLoading && activeThreadId === "trip-main" ? (

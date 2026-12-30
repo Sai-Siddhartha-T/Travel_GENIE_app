@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Compass, MapPin } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { createTrip } from "../api/trips";
+import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -24,6 +25,12 @@ export function PlanTripPage() {
   const [destHero, setDestHero] = useState<string | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
+  const { planDraft } = useChitragupt();
+
+  useEffect(() => {
+    if (planDraft?.origin) setActiveOriginName(planDraft.origin);
+    if (planDraft?.destination) setActiveDestName(planDraft.destination);
+  }, [planDraft?._rev, planDraft?.origin, planDraft?.destination]);
 
   const originCity = useMemo(
     () =>
@@ -160,6 +167,7 @@ export function PlanTripPage() {
               <TripWizard
                 initialOrigin={initialOrigin}
                 initialDestination={initialDestination}
+                externalDraft={planDraft}
                 isSubmitting={mutation.isPending}
                 submitError={mutation.error ? mutation.error.message : null}
                 onSubmit={(payload) => mutation.mutate(payload)}

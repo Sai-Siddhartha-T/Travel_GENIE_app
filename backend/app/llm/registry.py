@@ -8,7 +8,6 @@ from app.llm.exceptions import ProviderConfigurationError
 from app.llm.gemini import GeminiLLMProvider
 from app.llm.groq import GroqLLMProvider
 from app.llm.ollama import OllamaLLMProvider
-from app.llm.ollama import OLLAMA_BASE_URL, OllamaLLMProvider
 
 ProviderFactory = Callable[[], LLMProvider]
 
@@ -65,16 +64,6 @@ default_registry.register(
         default_model=settings.llm_model
         if settings.llm_model != "deterministic-mock"
         else "llama3.2",
-        max_retries=settings.llm_max_retries,
-    ),
-)
-default_registry.register(
-    "ollama",
-    lambda: OllamaLLMProvider(
-        base_url=settings.ollama_base_url,
-        default_model=settings.llm_model
-        if settings.llm_model != "deterministic-mock"
-        else "llama3",
         max_retries=settings.llm_max_retries,
     ),
 )

@@ -26,6 +26,7 @@ import { Button } from "../../../components/ui/Button";
 import { ErrorState } from "../../../components/ui/StatusStates";
 import { useI18n } from "../../../i18n/translations";
 import type { TravelMode, TripCreateRequest } from "../../../types/api";
+import type { ChitraguptPlanDraft } from "../../chitragupt/types";
 import { CITIES, TRAVEL_CATEGORIES } from "../../destinations/data/cities";
 import { CITY_FAMOUS_PLACES } from "../../destinations/data/cityAttractions";
 
@@ -75,6 +76,7 @@ interface FoodCafeOption {
 interface TripWizardProps {
   initialOrigin: string;
   initialDestination: string;
+  externalDraft?: ChitraguptPlanDraft | null;
   isSubmitting: boolean;
   submitError: string | null;
   onSubmit: (payload: TripCreateRequest) => void;
@@ -84,6 +86,7 @@ interface TripWizardProps {
 export function TripWizard({
   initialOrigin,
   initialDestination,
+  externalDraft,
   isSubmitting,
   submitError,
   onSubmit,
@@ -129,6 +132,39 @@ export function TripWizard({
   useEffect(() => {
     onCitiesChange?.(origin, destination);
   }, [origin, destination, onCitiesChange]);
+
+  // Live synchronization when Chitragupt autonomously fills Plan & Launch steps
+  useEffect(() => {
+    if (!externalDraft) return;
+    if (externalDraft.origin) setOrigin(externalDraft.origin);
+    if (externalDraft.destination) setDestination(externalDraft.destination);
+    if (externalDraft.departure_date) setDepartureDate(externalDraft.departure_date);
+    if (externalDraft.return_date) setReturnDate(externalDraft.return_date);
+    if (externalDraft.travellers != null) setTravellers(externalDraft.travellers);
+    if (externalDraft.travel_budget != null) setTravelBudget(externalDraft.travel_budget);
+    if (externalDraft.hotel_budget != null) setHotelBudget(externalDraft.hotel_budget);
+    if (externalDraft.food_budget != null) setFoodBudget(externalDraft.food_budget);
+    if (externalDraft.misc_budget != null) setMiscBudget(externalDraft.misc_budget);
+    if (externalDraft.intercity_mode) setIntercityMode(externalDraft.intercity_mode);
+    if (externalDraft.interests?.length) setInterests(externalDraft.interests);
+    if (externalDraft.selected_transport?.id) {
+      setSelectedTransportId(String(externalDraft.selected_transport.id));
+    }
+    if (externalDraft.selected_hotel?.id) {
+      setSelectedHotelId(String(externalDraft.selected_hotel.id));
+    }
+    if (externalDraft.day_places && Object.keys(externalDraft.day_places).length > 0) {
+      const mapped: Record<number, string[]> = {};
+      for (const [k, v] of Object.entries(externalDraft.day_places)) {
+        mapped[Number(k)] = Array.isArray(v) ? v : [];
+      }
+      setDayPlaces(mapped);
+    }
+    if (externalDraft.step != null) {
+      setStep(Math.max(0, Math.min(steps.length - 1, externalDraft.step)));
+    }
+    setValidationError(null);
+  }, [externalDraft?._rev]);
 
   const originCity = useMemo(
     () =>

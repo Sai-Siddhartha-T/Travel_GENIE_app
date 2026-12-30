@@ -12,6 +12,8 @@ from app.db.models.booking import (
     ProviderWebhookEvent,
     RefundRecord,
 )
+from app.db.models.chitragupt import ChitraguptSession, ChitraguptToolAuditLog
+from app.db.models.chitragupt_memory import ChitraguptBehaviorEvent, ChitraguptUserMemory
 from app.db.models.conversation import Conversation, ConversationMessage
 from app.db.models.human_decision import HumanDecision
 from app.db.models.itinerary_version import ItineraryVersion
@@ -33,6 +35,10 @@ __all__ = [
     "BookingOutboxEvent",
     "BookingProposal",
     "BookingRecord",
+    "ChitraguptBehaviorEvent",
+    "ChitraguptSession",
+    "ChitraguptToolAuditLog",
+    "ChitraguptUserMemory",
     "Conversation",
     "PaymentAttempt",
     "ProviderWebhookEvent",

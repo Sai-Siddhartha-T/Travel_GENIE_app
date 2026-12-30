@@ -1,0 +1,737 @@
+import {
+  GoogleGenAI,
+  InteractionWebRTCTransport,
+  type InteractionWebRTCConnection,
+} from "@google/genai";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { setTripToken } from "../../api/client";
+import { useI18n } from "../../i18n/translations";
+import {
+  closeChitraguptSession,
+  confirmChitraguptAction,
+  createChitraguptSession,
+  executeChitraguptCommand,
+  executeChitraguptTool,
+  syncChitraguptTranscript,
+} from "./api/chitraguptApi";
+import type {
+  ChitraguptEmotionInfo,
+  ChitraguptPendingConfirmation,
+  ChitraguptPlanDraft,
+  ChitraguptSessionResponse,
+  ChitraguptState,
+  ChitraguptToolActivity,
+  ChitraguptTranscriptItem,
+  ChitraguptUIAction,
+} from "./types";
+
+function persistPlanDraftSelections(draft?: ChitraguptPlanDraft | null) {
+  if (!draft || typeof window === "undefined") return;
+  if (draft.intercity_mode) window.localStorage.setItem("tg_intercity_mode", draft.intercity_mode);
+  if (draft.day_places) window.localStorage.setItem("tg_day_places", JSON.stringify(draft.day_places));
+  if (draft.hotel_budget != null) window.localStorage.setItem("tg_hotel_budget", String(draft.hotel_budget));
+  if (draft.food_budget != null) window.localStorage.setItem("tg_food_budget", String(draft.food_budget));
+  if (draft.misc_budget != null) window.localStorage.setItem("tg_misc_budget", String(draft.misc_budget));
+  if (draft.nights != null) window.localStorage.setItem("tg_nights", String(draft.nights));
+  if (draft.selected_transport) {
+    window.localStorage.setItem("tg_selected_transport", JSON.stringify(draft.selected_transport));
+  }
+  if (draft.selected_hotel) {
+    window.localStorage.setItem("tg_selected_hotel", JSON.stringify(draft.selected_hotel));
+  }
+}
+
+interface ChitraguptContextValue {
+  state: ChitraguptState;
+  isExpanded: boolean;
+  setIsExpanded: (v: boolean) => void;
+  audioLevel: number;
+  isMuted: boolean;
+  toggleMute: () => void;
+  liveSupported: boolean;
+  errorMessage: string | null;
+  degradedReason: string | null;
+  session: ChitraguptSessionResponse | null;
+  transcripts: ChitraguptTranscriptItem[];
+  liveAssistantBuffer: string;
+  toolActivity: ChitraguptToolActivity[];
+  pendingConfirmation: ChitraguptPendingConfirmation | null;
+  planDraft: ChitraguptPlanDraft | null;
+  lastEmotion: ChitraguptEmotionInfo | null;
+  recalledMemoriesCount: number;
+  lastEngine: string | null;
+  activeTripId: string | null;
+  startVoiceSession: () => Promise<void>;
+  stopVoiceSession: () => Promise<void>;
+  interruptAssistant: () => void;
+  sendText: (text: string) => Promise<void>;
+  resolveConfirmation: (action: "confirm" | "cancel") => Promise<void>;
+  clearError: () => void;
+}
+
+const ChitraguptContext = createContext<ChitraguptContextValue | null>(null);
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function ChitraguptProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { lang } = useI18n();
+
+  const tripMatch = location.pathname.match(/^\/trips\/([^/]+)/);
+  const activeTripId =
+    tripMatch?.[1] ??
+    (typeof window !== "undefined" ? window.localStorage.getItem("tg_last_trip_id") : null);
+
+  const [state, setState] = useState<ChitraguptState>("disconnected");
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [liveSupported, setLiveSupported] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [degradedReason, setDegradedReason] = useState<string | null>(null);
+  const [session, setSession] = useState<ChitraguptSessionResponse | null>(null);
+  const [transcripts, setTranscripts] = useState<ChitraguptTranscriptItem[]>([]);
+  const [liveAssistantBuffer, setLiveAssistantBuffer] = useState("");
+  const [toolActivity, setToolActivity] = useState<ChitraguptToolActivity[]>([]);
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<ChitraguptPendingConfirmation | null>(null);
+  const [planDraft, setPlanDraft] = useState<ChitraguptPlanDraft | null>(null);
+  const [lastEmotion, setLastEmotion] = useState<ChitraguptEmotionInfo | null>(null);
+  const [recalledMemoriesCount, setRecalledMemoriesCount] = useState<number>(0);
+  const [lastEngine, setLastEngine] = useState<string | null>(null);
+
+  const sessionRef = useRef<ChitraguptSessionResponse | null>(null);
+  const commandSessionRef = useRef<{ sessionId: string; sessionToken: string } | null>(null);
+  const connectionRef = useRef<InteractionWebRTCConnection | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRafRef = useRef<number>(0);
+  const assistantBufRef = useRef<string>("");
+  const stateRef = useRef<ChitraguptState>("disconnected");
+  const reconnectAttemptsRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  const stopAudioMonitoring = useCallback(() => {
+    if (analyserRafRef.current) {
+      window.cancelAnimationFrame(analyserRafRef.current);
+      analyserRafRef.current = 0;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    setAudioLevel(0);
+  }, []);
+
+  const releaseLocalMedia = useCallback(() => {
+    stopAudioMonitoring();
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      localStreamRef.current = null;
+    }
+  }, [stopAudioMonitoring]);
+
+  const applyUIAction = useCallback(
+    (action?: ChitraguptUIAction | null) => {
+      if (!action || action.type === "none") return;
+      if (action.type === "update_plan_draft" && action.plan_draft) {
+        setPlanDraft(action.plan_draft);
+        persistPlanDraftSelections(action.plan_draft);
+        if (action.path) {
+          navigate(action.path);
+        }
+      } else if (action.type === "bind_trip" && action.trip_id) {
+        if (action.plan_draft) {
+          setPlanDraft(action.plan_draft);
+          persistPlanDraftSelections(action.plan_draft);
+        }
+        if (action.trip_access_token) {
+          setTripToken(action.trip_id, action.trip_access_token);
+        }
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("tg_last_trip_id", action.trip_id);
+        }
+        if (action.path) {
+          navigate(action.path);
+        }
+      } else if (action.type === "navigate" && action.path) {
+        navigate(action.path);
+      }
+      if (action.query_keys?.length) {
+        for (const k of action.query_keys) {
+          void queryClient.invalidateQueries({ queryKey: [k] });
+        }
+      }
+    },
+    [navigate, queryClient]
+  );
+
+  const appendTranscript = useCallback(
+    (role: "user" | "assistant", content: string, source: "voice" | "text", skipSync = false) => {
+      const clean = content.trim();
+      if (!clean) return;
+      setTranscripts((prev) => [
+        ...prev.slice(-60),
+        {
+          id: makeId(role),
+          role,
+          content: clean,
+          source,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        },
+      ]);
+      if (skipSync) return;
+      const sess = sessionRef.current;
+      const tid = sess?.trip_id ?? activeTripId;
+      if (sess && tid) {
+        void syncChitraguptTranscript(sess.session_access_token, {
+          session_id: sess.session_id,
+          trip_id: tid,
+          role,
+          content: clean,
+          source,
+          language_code: lang,
+          idempotency_key: makeId(`tr-${role}`),
+        })
+          .then(() => queryClient.invalidateQueries({ queryKey: ["trip-conversation", tid] }))
+          .catch(() => undefined);
+      }
+    },
+    [activeTripId, lang, queryClient]
+  );
+
+  const stopVoiceSession = useCallback(async () => {
+    const conn = connectionRef.current;
+    connectionRef.current = null;
+    if (conn) {
+      try {
+        await conn.cancel();
+      } catch {
+        try {
+          conn.detach();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    releaseLocalMedia();
+    const sess = sessionRef.current;
+    if (sess) {
+      try {
+        await closeChitraguptSession(sess.session_id, sess.session_access_token);
+      } catch {
+        // ignore
+      }
+    }
+    sessionRef.current = null;
+    setSession(null);
+    setLiveAssistantBuffer("");
+    assistantBufRef.current = "";
+    setState("disconnected");
+  }, [releaseLocalMedia]);
+
+  const startAudioAnalyser = useCallback((micStream: MediaStream, audioEl: HTMLAudioElement | null) => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+
+      const micAnalyser = ctx.createAnalyser();
+      micAnalyser.fftSize = 64;
+      const micSource = ctx.createMediaStreamSource(micStream);
+      micSource.connect(micAnalyser);
+      const micData = new Uint8Array(micAnalyser.frequencyBinCount);
+
+      let outAnalyser: AnalyserNode | null = null;
+      let outData: Uint8Array<ArrayBuffer> | null = null;
+      if (audioEl && audioEl.srcObject instanceof MediaStream) {
+        outAnalyser = ctx.createAnalyser();
+        outAnalyser.fftSize = 64;
+        const outSource = ctx.createMediaStreamSource(audioEl.srcObject);
+        outSource.connect(outAnalyser);
+        outData = new Uint8Array(outAnalyser.frequencyBinCount);
+      }
+
+      const tick = () => {
+        const current = stateRef.current;
+        const activeAnalyser = current === "speaking" && outAnalyser ? outAnalyser : micAnalyser;
+        const buf = current === "speaking" && outData ? outData : micData;
+        activeAnalyser.getByteFrequencyData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] ?? 0;
+        const avg = buf.length > 0 ? sum / (buf.length * 180) : 0;
+        setAudioLevel(Math.min(1, avg));
+        analyserRafRef.current = window.requestAnimationFrame(tick);
+      };
+      analyserRafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // ignore if browser blocks AudioContext
+    }
+  }, []);
+
+  const handleServerEvent = useCallback(
+    async (event: Record<string, unknown>, conn: InteractionWebRTCConnection, sess: ChitraguptSessionResponse) => {
+      const evType = String(event.event_type ?? event.type ?? "");
+
+      if (evType === "output.audio.start") {
+        setState("speaking");
+      } else if (evType === "output.audio.stop") {
+        if (stateRef.current === "speaking") setState("listening");
+      } else if (evType === "output.interrupted") {
+        if (assistantBufRef.current.trim()) {
+          appendTranscript("assistant", assistantBufRef.current, "voice");
+          assistantBufRef.current = "";
+          setLiveAssistantBuffer("");
+        }
+        setState("interrupted");
+        window.setTimeout(() => {
+          if (stateRef.current === "interrupted" && connectionRef.current) {
+            setState("listening");
+          }
+        }, 450);
+      } else if (evType === "output.transcript.delta") {
+        const delta = String((event as { delta?: string; text?: string }).delta ?? (event as { text?: string }).text ?? "");
+        if (delta) {
+          assistantBufRef.current += delta;
+          setLiveAssistantBuffer(assistantBufRef.current);
+        }
+      } else if (evType === "output.transcript.stop") {
+        if (assistantBufRef.current.trim()) {
+          appendTranscript("assistant", assistantBufRef.current, "voice");
+          assistantBufRef.current = "";
+          setLiveAssistantBuffer("");
+        }
+      } else if (evType === "input.transcript" || evType === "input_transcription") {
+        const txt = String((event as { text?: string }).text ?? "");
+        if (txt.trim()) appendTranscript("user", txt, "voice");
+      } else if (evType === "function_call" || event.function_call) {
+        const fc = (event.function_call as Record<string, unknown>) ?? event;
+        const callId = String(fc.id ?? fc.call_id ?? makeId("call"));
+        const name = String(fc.name ?? "");
+        const args = (fc.arguments ?? fc.args ?? {}) as Record<string, unknown>;
+        if (!name) return;
+
+        setState("executing_task");
+        const actId = makeId("act");
+        setToolActivity((prev) => [
+          { id: actId, toolName: name, status: "running", summary: `Running ${name.replace(/_/g, " ")}...`, timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
+          ...prev.slice(0, 14),
+        ]);
+
+        try {
+          const res = await executeChitraguptTool(sess.session_access_token, {
+            session_id: sess.session_id,
+            tool_call_id: callId,
+            tool_name: name,
+            arguments: args,
+            trip_id: sess.trip_id ?? activeTripId,
+            idempotency_key: `live-${callId}`,
+          });
+          setToolActivity((prev) =>
+            prev.map((a) =>
+              a.id === actId
+                ? {
+                    ...a,
+                    status: res.status,
+                    summary: res.error ?? res.confirmation_prompt ?? `${name.replace(/_/g, " ")} ${res.status}`,
+                  }
+                : a
+            )
+          );
+          if (res.status === "awaiting_confirmation" && res.confirmation_token) {
+            setPendingConfirmation({
+              auditId: res.audit_id,
+              toolCallId: callId,
+              toolName: name,
+              prompt: res.confirmation_prompt ?? `Confirm ${name}?`,
+              summary: res.confirmation_summary ?? {},
+              confirmationToken: res.confirmation_token,
+            });
+            setState("waiting_confirmation");
+          } else {
+            applyUIAction(res.ui_action);
+            if (stateRef.current === "executing_task") setState("listening");
+          }
+          await conn.send({
+            event_type: "function_result",
+            call_id: callId,
+            name,
+            is_error: res.status === "failed" || res.status === "blocked",
+            result: res.result,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Tool execution failed";
+          setToolActivity((prev) =>
+            prev.map((a) => (a.id === actId ? { ...a, status: "failed", summary: msg } : a))
+          );
+          await conn.send({
+            event_type: "function_result",
+            call_id: callId,
+            name,
+            is_error: true,
+            result: { error: msg },
+          });
+          setState("listening");
+        }
+      } else if (evType === "interaction.requires_reconnection") {
+        setState("reconnecting");
+      } else if (evType === "error") {
+        const msg = String((event as { message?: string; error?: { message?: string } }).message ?? (event as { error?: { message?: string } }).error?.message ?? "Voice session error");
+        setErrorMessage(msg);
+        setState("error");
+      }
+    },
+    [activeTripId, appendTranscript, applyUIAction]
+  );
+
+  const startVoiceSession = useCallback(async () => {
+    if (stateRef.current === "connecting" || connectionRef.current) return;
+    setErrorMessage(null);
+    setDegradedReason(null);
+    setIsExpanded(true);
+    setState("connecting");
+
+    try {
+      const sess = await createChitraguptSession({
+        trip_id: activeTripId,
+        language_code: lang,
+        current_page: location.pathname,
+      });
+      setSession(sess);
+      sessionRef.current = sess;
+      setLiveSupported(sess.live_supported);
+
+      if (!sess.live_supported || !sess.client_token || !sess.interaction_id) {
+        setDegradedReason(
+          sess.degraded_reason ?? "Live audio unavailable. Text assistant mode is active."
+        );
+        setState("error");
+        setErrorMessage(
+          sess.degraded_reason ?? "Gemini Live 1 voice is currently unavailable. Use text below."
+        );
+        return;
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setDegradedReason("Microphone access is not supported in this browser. Text mode is active.");
+        setState("error");
+        setErrorMessage("Microphone API unavailable in this browser.");
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      localStreamRef.current = stream;
+
+      if (!remoteAudioRef.current) {
+        const audio = document.createElement("audio");
+        audio.autoplay = true;
+        audio.setAttribute("playsinline", "true");
+        audio.style.display = "none";
+        document.body.appendChild(audio);
+        remoteAudioRef.current = audio;
+      }
+
+      const transport = new InteractionWebRTCTransport({
+        mediaStream: stream,
+        audioElement: remoteAudioRef.current,
+      });
+
+      const clientAi = new GoogleGenAI({
+        apiKey: sess.client_token,
+        httpOptions: { apiVersion: "v1beta" },
+      });
+
+      const conn = await clientAi.interactions.connect(sess.interaction_id, {
+        transport,
+        api_version: "v1beta",
+      });
+      connectionRef.current = conn;
+      reconnectAttemptsRef.current = 0;
+      setState("listening");
+      startAudioAnalyser(stream, remoteAudioRef.current);
+
+      void (async () => {
+        try {
+          for await (const ev of conn.receive()) {
+            if (!mountedRef.current) break;
+            await handleServerEvent(ev as Record<string, unknown>, conn, sess);
+          }
+        } catch (err) {
+          if (mountedRef.current && connectionRef.current === conn) {
+            setErrorMessage(err instanceof Error ? err.message : "Live voice stream ended.");
+            setState("error");
+          }
+        } finally {
+          if (connectionRef.current === conn) {
+            connectionRef.current = null;
+            releaseLocalMedia();
+            if (stateRef.current !== "error") {
+              setState("disconnected");
+            }
+          }
+        }
+      })();
+    } catch (err) {
+      releaseLocalMedia();
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not start Chitragupt voice session."
+      );
+      setState("error");
+    }
+  }, [activeTripId, handleServerEvent, lang, location.pathname, releaseLocalMedia, startAudioAnalyser]);
+
+  const interruptAssistant = useCallback(() => {
+    const conn = connectionRef.current;
+    if (conn) {
+      void conn.send({ event_type: "input.audio.activity_start" }).catch(() => undefined);
+    }
+    if (assistantBufRef.current.trim()) {
+      appendTranscript("assistant", assistantBufRef.current, "voice");
+      assistantBufRef.current = "";
+      setLiveAssistantBuffer("");
+    }
+    setState(conn ? "listening" : "disconnected");
+  }, [appendTranscript]);
+
+  const toggleMute = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    setIsMuted((prev) => {
+      const next = !prev;
+      for (const track of stream.getAudioTracks()) {
+        track.enabled = !next;
+      }
+      return next;
+    });
+  }, []);
+
+  const sendText = useCallback(
+    async (text: string) => {
+      const q = text.trim();
+      if (!q) return;
+      setErrorMessage(null);
+
+      const conn = connectionRef.current;
+      if (conn) {
+        appendTranscript("user", q, "text");
+        setState("processing");
+        try {
+          await conn.send(q);
+          return;
+        } catch {
+          // fall through to autonomous command endpoint
+        }
+      }
+
+      // Autonomous multi-step command engine (works on /, /plan, and /trips/:tripId/* even with voice off!)
+      appendTranscript("user", q, "text", true);
+      setState("executing_task");
+      try {
+        const liveSess = sessionRef.current;
+        const cmdSess = commandSessionRef.current;
+        const res = await executeChitraguptCommand(
+          {
+            text: q,
+            session_id: liveSess?.session_id ?? cmdSess?.sessionId ?? null,
+            trip_id: activeTripId,
+            current_page: location.pathname,
+            language_code: lang,
+            source: "text",
+          },
+          liveSess?.session_access_token ?? cmdSess?.sessionToken ?? null
+        );
+        commandSessionRef.current = {
+          sessionId: res.session_id,
+          sessionToken: res.session_access_token,
+        };
+        setLastEmotion(res.emotion);
+        setRecalledMemoriesCount(res.recalled_memories_count);
+        setLastEngine(res.engine);
+        if (res.plan_draft && Object.keys(res.plan_draft).length > 0) {
+          setPlanDraft(res.plan_draft);
+          persistPlanDraftSelections(res.plan_draft);
+        }
+
+        if (res.executed_tools.length > 0) {
+          const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          setToolActivity((prev) => [
+            ...res.executed_tools.map((t) => ({
+              id: t.audit_id || makeId("cmd"),
+              toolName: t.tool_name,
+              status: (
+                t.status === "awaiting_confirmation" ||
+                t.status === "failed" ||
+                t.status === "blocked"
+                  ? t.status
+                  : "succeeded"
+              ) as ChitraguptToolActivity["status"],
+              summary: t.summary,
+              timestamp: ts,
+            })),
+            ...prev,
+          ].slice(0, 18));
+        }
+
+        for (const act of res.ui_actions) {
+          applyUIAction(act);
+        }
+
+        const effectiveTripId = res.trip_id ?? activeTripId;
+        if (effectiveTripId) {
+          void queryClient.invalidateQueries({ queryKey: ["trip-conversation", effectiveTripId] });
+        }
+
+        appendTranscript("assistant", res.reply, "text", true);
+
+        if (res.pending_confirmation) {
+          setPendingConfirmation(res.pending_confirmation);
+          setState("waiting_confirmation");
+        } else {
+          setState(connectionRef.current ? "listening" : "disconnected");
+        }
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to execute command.");
+        setState("error");
+      }
+    },
+    [activeTripId, appendTranscript, applyUIAction, lang, location.pathname, queryClient]
+  );
+
+  const resolveConfirmation = useCallback(
+    async (action: "confirm" | "cancel") => {
+      const pending = pendingConfirmation;
+      const liveSess = sessionRef.current;
+      const cmdSess = commandSessionRef.current;
+      const sessionId = liveSess?.session_id ?? cmdSess?.sessionId;
+      const sessionToken = liveSess?.session_access_token ?? cmdSess?.sessionToken;
+      if (!pending || !sessionId || !sessionToken) return;
+      setPendingConfirmation(null);
+      setState("executing_task");
+
+      try {
+        const res = await confirmChitraguptAction(sessionToken, {
+          session_id: sessionId,
+          audit_id: pending.auditId,
+          confirmation_token: pending.confirmationToken,
+          action,
+          trip_id: liveSess?.trip_id ?? activeTripId,
+        });
+        setToolActivity((prev) => [
+          {
+            id: makeId("conf"),
+            toolName: pending.toolName,
+            status: res.status,
+            summary: action === "confirm" ? `${pending.toolName} confirmed` : `${pending.toolName} cancelled`,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+          ...prev.slice(0, 14),
+        ]);
+        applyUIAction(res.ui_action);
+        appendTranscript(
+          "assistant",
+          action === "confirm"
+            ? `Confirmed ${pending.toolName.replace(/_/g, " ")}. Status: ${res.status}.`
+            : `Cancelled ${pending.toolName.replace(/_/g, " ")} safely.`,
+          "text",
+          true
+        );
+        const conn = connectionRef.current;
+        if (conn) {
+          await conn.send({
+            event_type: "function_result",
+            call_id: pending.toolCallId,
+            name: pending.toolName,
+            is_error: action === "cancel" || res.status === "failed",
+            result: res.result,
+          });
+        }
+        setState(conn ? "listening" : "disconnected");
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Confirmation failed.");
+        setState("error");
+      }
+    },
+    [activeTripId, appendTranscript, applyUIAction, pendingConfirmation]
+  );
+
+  // Clean up on full app unmount only (NOT on route navigation!)
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void stopVoiceSession();
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.remove();
+        remoteAudioRef.current = null;
+      }
+    };
+  }, [stopVoiceSession]);
+
+  return (
+    <ChitraguptContext.Provider
+      value={{
+        state,
+        isExpanded,
+        setIsExpanded,
+        audioLevel,
+        isMuted,
+        toggleMute,
+        liveSupported,
+        errorMessage,
+        degradedReason,
+        session,
+        transcripts,
+        liveAssistantBuffer,
+        toolActivity,
+        pendingConfirmation,
+        planDraft,
+        lastEmotion,
+        recalledMemoriesCount,
+        lastEngine,
+        activeTripId,
+        startVoiceSession,
+        stopVoiceSession,
+        interruptAssistant,
+        sendText,
+        resolveConfirmation,
+        clearError: () => {
+          setErrorMessage(null);
+          setState(connectionRef.current ? "listening" : "disconnected");
+        },
+      }}
+    >
+      {children}
+    </ChitraguptContext.Provider>
+  );
+}
+
+export function useChitragupt() {
+  const ctx = useContext(ChitraguptContext);
+  if (!ctx) throw new Error("useChitragupt must be used inside ChitraguptProvider");
+  return ctx;
+}

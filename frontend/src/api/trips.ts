@@ -338,7 +338,7 @@ export async function getNearbyGpsFood(
 export async function getTripBookingStatus(
   tripId: string
 ): Promise<{ form: BookingFormRecord | null; ticket: BookingTicketRecord | null }> {
-  return apiFetch(`/api/v1/trips/${tripId}/booking-status`, { method: "GET" });
+  return apiFetch(`/api/v1/trips/${tripId}/booking-status`, { method: "GET", tripId });
 }
 
 export async function saveTripBookingForm(
@@ -358,6 +358,7 @@ export async function saveTripBookingForm(
 ): Promise<{ form: BookingFormRecord }> {
   return apiFetch(`/api/v1/trips/${tripId}/booking-form`, {
     method: "POST",
+    tripId,
     body: JSON.stringify(payload),
   });
 }
@@ -374,6 +375,7 @@ export async function createTripRazorpayOrder(tripId: string): Promise<{
 }> {
   return apiFetch(`/api/v1/trips/${tripId}/razorpay/create-order`, {
     method: "POST",
+    tripId,
   });
 }
 
@@ -390,6 +392,7 @@ export async function completeTripRazorpayPayment(
 ): Promise<{ status: string; ticket: BookingTicketRecord; form: BookingFormRecord }> {
   return apiFetch(`/api/v1/trips/${tripId}/razorpay/complete-payment`, {
     method: "POST",
+    tripId,
     body: JSON.stringify(payload),
   });
 }

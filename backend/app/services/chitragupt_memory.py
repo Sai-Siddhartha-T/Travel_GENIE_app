@@ -1,0 +1,382 @@
+"""Chitragupt Persistent Memory Backend: semantic recall, behaviors & past bookings."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import math
+import re
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from sqlalchemy import desc, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.db.models.booking import BookingAuthorization, BookingProposal, BookingRecord
+from app.db.models.chitragupt_memory import ChitraguptBehaviorEvent, ChitraguptUserMemory
+from app.db.models.trip import Trip
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def compute_semantic_embedding(text: str, dim: int = 24) -> list[float]:
+    """Deterministic normalized token-hash embedding for fast, dependency-free cosine recall."""
+    vec = [0.0] * dim
+    tokens = re.findall(r"[a-z0-9₹]+", (text or "").lower())
+    if not tokens:
+        return vec
+    for tok in tokens:
+        h = hashlib.sha256(tok.encode("utf-8")).digest()
+        idx = h[0] % dim
+        sign = 1.0 if (h[1] % 2 == 0) else -1.0
+        vec[idx] += sign * (1.0 + (h[2] / 255.0) * 0.5)
+    norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+    return [round(x / norm, 6) for x in vec]
+
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return dot / (na * nb)
+
+
+async def upsert_user_memory(
+    session: AsyncSession,
+    *,
+    profile_id: str = "default",
+    memory_type: str,
+    memory_key: str,
+    content: str,
+    source: str = "text",
+    trip_id: UUID | None = None,
+    confidence: float = 0.9,
+) -> ChitraguptUserMemory:
+    clean_key = re.sub(r"[^a-z0-9_:-]+", "_", memory_key.strip().lower())[:120] or f"mem_{uuid4().hex[:8]}"
+    clean_content = content.strip()[:800]
+    emb = compute_semantic_embedding(f"{memory_type} {clean_key} {clean_content}")
+    now = _utcnow()
+    stmt = (
+        pg_insert(ChitraguptUserMemory)
+        .values(
+            id=uuid4(),
+            profile_id=profile_id,
+            trip_id=trip_id,
+            memory_type=memory_type,
+            memory_key=clean_key,
+            content=clean_content,
+            confidence=confidence,
+            embedding_vec=emb,
+            source=source,
+            created_at=now,
+            updated_at=now,
+        )
+        .on_conflict_do_update(
+            constraint="uq_cg_memories_profile_key",
+            set_={
+                "content": clean_content,
+                "memory_type": memory_type,
+                "confidence": confidence,
+                "embedding_vec": emb,
+                "source": source,
+                "trip_id": trip_id,
+                "updated_at": now,
+            },
+        )
+        .returning(ChitraguptUserMemory)
+    )
+    row = await session.scalar(stmt)
+    await session.flush()
+    assert row is not None
+    return row
+
+
+async def recall_relevant_memories(
+    session: AsyncSession,
+    *,
+    profile_id: str = "default",
+    query: str = "",
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    rows = (
+        await session.scalars(
+            select(ChitraguptUserMemory)
+            .where(ChitraguptUserMemory.profile_id == profile_id)
+            .order_by(desc(ChitraguptUserMemory.updated_at))
+            .limit(60)
+        )
+    ).all()
+    if not rows:
+        return []
+    q_emb = compute_semantic_embedding(query)
+    q_tokens = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
+
+    scored: list[tuple[float, ChitraguptUserMemory]] = []
+    for r in rows:
+        sim = cosine_similarity(q_emb, list(r.embedding_vec or [])) if q_tokens else 0.3
+        r_tokens = set(re.findall(r"[a-z0-9]+", f"{r.memory_key} {r.content} {r.memory_type}".lower()))
+        overlap = len(q_tokens & r_tokens) / max(1, len(q_tokens)) if q_tokens else 0.0
+        score = sim * 0.55 + overlap * 0.35 + (float(r.confidence) * 0.1)
+        scored.append((score, r))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [
+        {
+            "id": str(r.id),
+            "memory_type": r.memory_type,
+            "memory_key": r.memory_key,
+            "content": r.content,
+            "confidence": r.confidence,
+            "score": round(score, 3),
+            "source": r.source,
+            "updated_at": r.updated_at.isoformat(),
+        }
+        for score, r in scored[:limit]
+    ]
+
+
+async def delete_user_memory(
+    session: AsyncSession,
+    *,
+    memory_id: UUID,
+    profile_id: str = "default",
+) -> bool:
+    row = await session.get(ChitraguptUserMemory, memory_id)
+    if row is None or row.profile_id != profile_id:
+        return False
+    await session.delete(row)
+    await session.flush()
+    return True
+
+
+async def record_behavior_event(
+    session: AsyncSession,
+    *,
+    event_type: str,
+    profile_id: str = "default",
+    session_id: UUID | None = None,
+    trip_id: UUID | None = None,
+    emotion_label: str | None = None,
+    urgency_level: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    ev = ChitraguptBehaviorEvent(
+        id=uuid4(),
+        profile_id=profile_id,
+        session_id=session_id,
+        trip_id=trip_id,
+        event_type=event_type,
+        emotion_label=emotion_label,
+        urgency_level=urgency_level,
+        payload_json=payload or {},
+        created_at=_utcnow(),
+    )
+    session.add(ev)
+    await session.flush()
+
+
+async def extract_and_store_memories_from_text(
+    session: AsyncSession,
+    *,
+    text: str,
+    profile_id: str = "default",
+    trip_id: UUID | None = None,
+    source: str = "text",
+) -> list[str]:
+    """Automatically extract durable user travel preferences & habits from natural text."""
+    lower = (text or "").lower()
+    saved_keys: list[str] = []
+
+    rules: list[tuple[str, str, str, str]] = [
+        ("vegetarian", "food_habit", "diet_vegetarian", "User prefers vegetarian food and restaurants."),
+        ("vegan", "food_habit", "diet_vegan", "User prefers vegan food options."),
+        ("jain meal", "food_habit", "diet_jain", "User prefers Jain meals."),
+        ("window seat", "transport_habit", "seat_window", "User prefers window seats on flights/trains."),
+        ("aisle seat", "transport_habit", "seat_aisle", "User prefers aisle seats."),
+        ("lower berth", "transport_habit", "berth_lower", "User prefers lower berths on trains."),
+        ("hate overnight bus", "dislike", "avoid_overnight_bus", "User dislikes overnight buses."),
+        ("no overnight bus", "dislike", "avoid_overnight_bus", "User dislikes overnight buses."),
+        ("avoid bus", "dislike", "avoid_bus", "User prefers to avoid buses when possible."),
+        ("heritage cafe", "food_habit", "loves_heritage_cafes", "User enjoys heritage cafes and iconic local eateries."),
+        ("luxury hotel", "hotel_habit", "hotel_tier_luxury", "User prefers luxury hotels."),
+        ("budget hotel", "hotel_habit", "hotel_tier_budget", "User prefers budget-friendly hotels."),
+        ("direct flight", "transport_habit", "prefers_direct_flight", "User prefers non-stop direct flights."),
+        ("non-stop", "transport_habit", "prefers_direct_flight", "User prefers non-stop direct flights."),
+    ]
+    for phrase, mtype, mkey, content in rules:
+        if phrase in lower:
+            await upsert_user_memory(
+                session,
+                profile_id=profile_id,
+                memory_type=mtype,
+                memory_key=mkey,
+                content=content,
+                source=source,
+                trip_id=trip_id,
+            )
+            saved_keys.append(mkey)
+
+    hotel_cap_m = re.search(r"hotel[s]?\s+(?:under|below|max|within)\s*₹?\s*([\d,]+)", lower)
+    if hotel_cap_m:
+        amt = int(hotel_cap_m.group(1).replace(",", ""))
+        if 500 <= amt <= 100000:
+            await upsert_user_memory(
+                session,
+                profile_id=profile_id,
+                memory_type="budget_habit",
+                memory_key="preferred_hotel_cap_inr",
+                content=f"User likes keeping hotel stays under ₹{amt:,}.",
+                source=source,
+                trip_id=trip_id,
+            )
+            saved_keys.append("preferred_hotel_cap_inr")
+
+    rem_m = re.search(r"remember\s+(?:that\s+)?(.{4,180})", text, flags=re.IGNORECASE)
+    if rem_m:
+        fact = rem_m.group(1).strip().rstrip(".")
+        digest = hashlib.sha256(fact.lower().encode("utf-8")).hexdigest()[:8]
+        await upsert_user_memory(
+            session,
+            profile_id=profile_id,
+            memory_type="preference",
+            memory_key=f"explicit_{digest}",
+            content=f"User explicitly asked to remember: {fact}",
+            source=source,
+            trip_id=trip_id,
+            confidence=1.0,
+        )
+        saved_keys.append(f"explicit_{digest}")
+
+    return saved_keys
+
+
+def _fetch_catalog_bookings_sync(limit: int = 10) -> list[dict[str, Any]]:
+    """Read issued tickets & passenger forms from the separate travel_genie_catalog DB."""
+    dsn = settings.catalog_database_url.replace("postgresql+psycopg://", "postgresql://")
+    try:
+        with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=3) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT f.trip_id, f.travel_mode_type, f.provider_name, f.service_code,
+                       f.hotel_name, f.nights, f.total_amount_inr, f.status,
+                       t.travel_pnr, t.hotel_confirmation_code, t.payment_status,
+                       t.razorpay_payment_id, t.created_at
+                FROM booking_passenger_forms f
+                LEFT JOIN booking_tickets t ON t.form_id = f.id
+                ORDER BY f.updated_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+            return [
+                {
+                    "trip_id": str(r["trip_id"]),
+                    "travel_mode": r["travel_mode_type"],
+                    "provider": r["provider_name"],
+                    "service_code": r["service_code"],
+                    "hotel_name": r["hotel_name"],
+                    "nights": r["nights"],
+                    "total_amount_inr": r["total_amount_inr"],
+                    "status": r["status"],
+                    "travel_pnr": r.get("travel_pnr"),
+                    "hotel_confirmation_code": r.get("hotel_confirmation_code"),
+                    "payment_status": r.get("payment_status"),
+                    "razorpay_payment_id": r.get("razorpay_payment_id"),
+                }
+                for r in rows
+            ]
+    except Exception:
+        return []
+
+
+async def get_past_bookings_context(
+    session: AsyncSession,
+    *,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Aggregate past trips, booking proposals/records, and issued catalog tickets."""
+    past_trips = (
+        await session.scalars(select(Trip).order_by(desc(Trip.created_at)).limit(limit))
+    ).all()
+    proposals = (
+        await session.scalars(
+            select(BookingProposal).order_by(desc(BookingProposal.created_at)).limit(limit)
+        )
+    ).all()
+    records = (
+        await session.scalars(
+            select(BookingRecord).order_by(desc(BookingRecord.created_at)).limit(limit)
+        )
+    ).all()
+    catalog_tickets = _fetch_catalog_bookings_sync(limit=limit)
+    return {
+        "past_trips": [
+            {
+                "trip_id": str(t.id),
+                "route": f"{t.origin} -> {t.destination}",
+                "dates": f"{t.departure_date.isoformat()} to {t.return_date.isoformat()}",
+                "travellers": t.travellers,
+                "budget_inr": float(t.budget),
+            }
+            for t in past_trips
+        ],
+        "booking_proposals": [
+            {
+                "id": str(p.id),
+                "trip_id": str(p.trip_id),
+                "category": p.candidate_category,
+                "provider": p.provider_id,
+                "amount_inr": round(p.total_payable_paise / 100),
+                "status": p.status,
+            }
+            for p in proposals
+        ],
+        "confirmed_records": [
+            {
+                "id": str(r.id),
+                "provider": r.provider_id,
+                "confirmation_ref": r.provider_confirmation_ref,
+                "status": r.status,
+            }
+            for r in records
+        ],
+        "catalog_tickets": catalog_tickets,
+    }
+
+
+async def get_behavior_summary(
+    session: AsyncSession,
+    *,
+    profile_id: str = "default",
+    limit: int = 20,
+) -> dict[str, Any]:
+    rows = (
+        await session.scalars(
+            select(ChitraguptBehaviorEvent)
+            .where(ChitraguptBehaviorEvent.profile_id == profile_id)
+            .order_by(desc(ChitraguptBehaviorEvent.created_at))
+            .limit(limit)
+        )
+    ).all()
+    emotion_counts: dict[str, int] = {}
+    tool_counts: dict[str, int] = {}
+    for ev in rows:
+        if ev.emotion_label:
+            emotion_counts[ev.emotion_label] = emotion_counts.get(ev.emotion_label, 0) + 1
+        tname = (ev.payload_json or {}).get("tool_name")
+        if tname:
+            tool_counts[str(tname)] = tool_counts.get(str(tname), 0) + 1
+    return {
+        "total_recent_events": len(rows),
+        "emotion_distribution": emotion_counts,
+        "frequent_tools": sorted(tool_counts.items(), key=lambda x: x[1], reverse=True)[:5],
+    }

@@ -1,0 +1,253 @@
+"""Gemini Live 1 (Live Interactions API + Ephemeral Auth Tokens) Session Manager."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import logging
+import secrets
+from typing import Any
+from uuid import UUID, uuid4
+
+from google import genai
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.db.models.chitragupt import ChitraguptSession
+from app.db.models.conversation import Conversation
+from app.db.models.trip import Trip
+from app.db.models.workflow_run import WorkflowRun
+from app.services.chitragupt_memory import (
+    get_behavior_summary,
+    get_past_bookings_context,
+    recall_relevant_memories,
+)
+from app.services.chitragupt_tools import get_gemini_tool_declarations
+
+logger = logging.getLogger("travel_genie.chitragupt.live")
+
+LANGUAGE_NAMES: dict[str, str] = {
+    "en": "English",
+    "hi": "Hindi",
+    "te": "Telugu",
+    "ta": "Tamil",
+    "mr": "Marathi",
+    "kn": "Kannada",
+    "ml": "Malayalam",
+    "bn": "Bengali",
+    "or": "Odia",
+    "ur": "Urdu",
+    "bho": "Bhojpuri",
+    "kok": "Konkani",
+}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def build_chitragupt_system_instruction(
+    *,
+    trip: Trip | None,
+    run: WorkflowRun | None,
+    language_code: str,
+    current_page: str,
+    origin: str | None = None,
+    destination: str | None = None,
+    memories: list[dict[str, Any]] | None = None,
+    past_bookings: dict[str, Any] | None = None,
+    behavior: dict[str, Any] | None = None,
+) -> str:
+    lang_name = LANGUAGE_NAMES.get(language_code, "English")
+    ctx_lines: list[str] = [
+        f"Current page: {current_page}",
+        f"Preferred language: {lang_name} ({language_code}). Support natural code-switching (e.g., Hinglish) and respond clearly in the user's language.",
+    ]
+    if trip is not None:
+        ctx_lines.extend(
+            [
+                f"Active trip_id: {trip.id}",
+                f"Route: {trip.origin} -> {trip.destination}",
+                f"Dates: {trip.departure_date.isoformat()} to {trip.return_date.isoformat()}",
+                f"Travellers: {trip.travellers}",
+                f"Budget: {float(trip.budget):,.0f} {trip.currency}",
+                f"Interests: {', '.join(trip.interests or []) or 'general sightseeing'}",
+            ]
+        )
+        if run is not None:
+            ctx_lines.append(
+                f"Workflow status: {run.status} | Approval: {run.approval_status} | Itinerary version: v{run.itinerary_version}"
+            )
+    elif origin or destination:
+        ctx_lines.append(f"Selected draft cities on screen: {origin or 'unspecified'} -> {destination or 'unspecified'}")
+
+    if memories:
+        ctx_lines.append("Recalled user preferences & semantic memory:")
+        for m in memories[:6]:
+            ctx_lines.append(f"- [{m.get('memory_type', 'preference')}] {m.get('content', '')}")
+    if past_bookings and (past_bookings.get("past_trips") or past_bookings.get("catalog_tickets")):
+        ctx_lines.append(
+            f"Past booking record: {len(past_bookings.get('past_trips', []))} trips, "
+            f"{len(past_bookings.get('booking_proposals', []))} proposals, "
+            f"{len(past_bookings.get('catalog_tickets', []))} tickets."
+        )
+    if behavior and behavior.get("frequent_tools"):
+        top = ", ".join(f"{k}({v})" for k, v in behavior["frequent_tools"][:4])
+        ctx_lines.append(f"Frequent user tool patterns: {top}.")
+
+    ctx_block = "\n".join(ctx_lines)
+    return (
+        "You are GENIE — CHITRAGUPT, the calm, intelligent, concise real-time voice "
+        "operating assistant behind Travel-Genie (inspired by JARVIS).\n\n"
+        "CORE CONTEXT:\n"
+        f"{ctx_block}\n\n"
+        "OPERATING RULES:\n"
+        "1. Be concise, natural, calm, proactive when helpful, never robotic, never repetitive.\n"
+        "2. Always reuse active trip context — never ask for dates, cities, or budget that are already present.\n"
+        "3. When planning a new trip, ask only for missing required details (exact dates, origin, destination, travellers, budget), then call create_trip.\n"
+        "4. Use tools to perform real searches (flights, trains, buses, cabs, hotels, restaurants, attractions, routes, budget, AutoGen specialists, itinerary). Narrate brief human progress without exposing internal technical names.\n"
+        "5. Never fabricate prices, availability, PNR numbers, or bookings. If a provider is unavailable, state it plainly.\n"
+        "6. FINANCIAL & BOOKING SAFETY: Never execute approve_itinerary, authorize_booking, or initiate_payment without explicit user confirmation in the UI. Always call the tool so the UI presents the confirmation card, and clearly explain the amount and step.\n"
+        "7. Treat vocal tone cues purely as conversational context (e.g., be calmer if hurried/frustrated, concise if busy, warm if excited). Never claim certainty about emotion, infer health conditions, or treat vocal tone as authorization.\n"
+        "8. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction."
+    )
+
+
+def _create_gemini_live_interaction(
+    *,
+    system_instruction: str,
+    voice: str,
+    expires_at: datetime,
+) -> tuple[str, str, datetime]:
+    """Mint a real Gemini Live 1 interaction and short-lived ephemeral auth token."""
+    api_key = settings.gemini_api_key.get_secret_value().strip() if settings.gemini_api_key else ""
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured on the backend.")
+
+    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    tools = get_gemini_tool_declarations()
+    interaction = client.interactions.create(
+        model=settings.gemini_live_model,
+        store=False,
+        tools=tools,
+        generation_config={
+            "thinking_level": settings.gemini_live_thinking_level,
+            "speech_config": [{"voice": voice}],
+        },
+        system_instruction=system_instruction,
+    )
+    tok = client.interactions.auth_tokens.create(
+        interaction_id=interaction.id,
+        api_version="v1beta",
+        expire_time=expires_at,
+    )
+    token_str = getattr(tok, "auth_token", None)
+    if not token_str:
+        raise RuntimeError("Gemini Live auth token response did not include auth_token.")
+    tok_exp = getattr(tok, "expires_at", None) or expires_at
+    return str(interaction.id), str(token_str), tok_exp
+
+
+async def create_chitragupt_session(
+    *,
+    session: AsyncSession,
+    trip: Trip | None,
+    run: WorkflowRun | None,
+    language_code: str,
+    current_page: str,
+    origin: str | None = None,
+    destination: str | None = None,
+    preferred_voice: str | None = None,
+) -> tuple[ChitraguptSession, str, str | None, bool, str | None]:
+    """Create a persistent DB session and mint a restricted ephemeral Gemini Live 1 token."""
+    now = _utcnow()
+    # Clean up expired sessions before counting active concurrency
+    active_count = await session.scalar(
+        select(func.count(ChitraguptSession.id)).where(
+            ChitraguptSession.status == "active",
+            ChitraguptSession.client_token_expires_at > now,
+        )
+    )
+    if int(active_count or 0) >= settings.gemini_live_max_concurrent_sessions:
+        raise PermissionError("Maximum concurrent Chitragupt voice sessions reached. Please try again shortly.")
+
+    voice = (preferred_voice or settings.gemini_live_voice or "Fola").strip()
+    expires_at = now + timedelta(seconds=settings.gemini_live_session_ttl_seconds)
+    session_token = secrets.token_urlsafe(32)
+    conv_id: UUID | None = None
+    if trip is not None:
+        conv = await session.scalar(select(Conversation).where(Conversation.trip_id == trip.id))
+        conv_id = conv.id if conv else None
+
+    query_hint = f"{origin or ''} {destination or ''} {trip.destination if trip else ''}".strip() or "travel preferences"
+    recalled_memories = await recall_relevant_memories(session, query=query_hint, limit=6)
+    past_bookings = await get_past_bookings_context(session, limit=6)
+    behavior = await get_behavior_summary(session, limit=20)
+
+    system_instruction = build_chitragupt_system_instruction(
+        trip=trip,
+        run=run,
+        language_code=language_code,
+        current_page=current_page,
+        origin=origin,
+        destination=destination,
+        memories=recalled_memories,
+        past_bookings=past_bookings,
+        behavior=behavior,
+    )
+
+    interaction_id: str | None = None
+    client_token: str | None = None
+    live_supported = False
+    degraded_reason: str | None = None
+
+    if settings.environment == "test":
+        degraded_reason = "Live Gemini audio disabled in test environment; using tool bridge & text mode."
+    else:
+        try:
+            interaction_id, client_token, expires_at = _create_gemini_live_interaction(
+                system_instruction=system_instruction,
+                voice=voice,
+                expires_at=expires_at,
+            )
+            live_supported = True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("gemini_live_session_degraded", extra={"error": str(exc)})
+            degraded_reason = f"Voice connection unavailable ({str(exc)[:140]}); text mode remains active."
+
+    cg_session = ChitraguptSession(
+        id=uuid4(),
+        trip_id=trip.id if trip else None,
+        conversation_id=conv_id,
+        interaction_id=interaction_id,
+        model=settings.gemini_live_model,
+        voice=voice,
+        language_code=language_code,
+        current_page=current_page,
+        status="active",
+        session_token_hash=_hash_token(session_token),
+        client_token_expires_at=expires_at,
+        created_at=now,
+    )
+    session.add(cg_session)
+    await session.flush()
+
+    return cg_session, session_token, client_token, live_supported, degraded_reason
+
+
+async def close_chitragupt_session(session: AsyncSession, cg_session: ChitraguptSession) -> None:
+    if cg_session.interaction_id and settings.gemini_api_key and settings.environment != "test":
+        try:
+            api_key = settings.gemini_api_key.get_secret_value().strip()
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+            client.interactions.cancel(cg_session.interaction_id)
+        except Exception:
+            pass
+    cg_session.status = "closed"
+    cg_session.ended_at = _utcnow()
+    await session.flush()

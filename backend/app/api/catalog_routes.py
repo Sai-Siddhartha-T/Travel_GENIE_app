@@ -7,13 +7,17 @@ from app.tools.serpapi_places import SerpApiPlacesProvider
 from app.tools.providers import ProviderError
 
 import hashlib
+import hmac
 import math
 import re
 from urllib.parse import urlencode
+from uuid import UUID
 from app.core.config import settings
+from app.db.engine import async_session_factory
+from app.db.models.trip import Trip
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 import httpx
 from pydantic import BaseModel, Field
 
@@ -306,13 +310,32 @@ def list_nearby_food_gps(
             "lat": lat, "lng": lng, "max_budget": max_budget}
 
 
+async def _verify_catalog_trip_access(request: Request, trip_id: str) -> None:
+    try:
+        tid = UUID(trip_id)
+    except ValueError:
+        return
+    async with async_session_factory() as session:
+        trip = await session.get(Trip, tid)
+    if trip is None or trip.access_token_hash is None:
+        return
+    supplied = request.headers.get("X-Trip-Access-Token")
+    if not supplied:
+        raise HTTPException(status_code=401, detail="X-Trip-Access-Token header is required")
+    digest = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(trip.access_token_hash, digest):
+        raise HTTPException(status_code=403, detail="Trip access token is invalid")
+
+
 @catalog_router.get("/api/v1/trips/{trip_id}/booking-status")
-def get_trip_booking_status(trip_id: str) -> dict[str, Any]:
+async def get_trip_booking_status(trip_id: str, request: Request) -> dict[str, Any]:
+    await _verify_catalog_trip_access(request, trip_id)
     return get_booking_state_for_trip(trip_id)
 
 
 @catalog_router.post("/api/v1/trips/{trip_id}/booking-form")
-def save_trip_booking_form(trip_id: str, payload: BookingFormSaveRequest) -> dict[str, Any]:
+async def save_trip_booking_form(trip_id: str, payload: BookingFormSaveRequest, request: Request) -> dict[str, Any]:
+    await _verify_catalog_trip_access(request, trip_id)
     saved = _agent.save_form(
         trip_id=trip_id,
         travel_mode_id=payload.travel_mode_id,
@@ -330,7 +353,8 @@ def save_trip_booking_form(trip_id: str, payload: BookingFormSaveRequest) -> dic
 
 
 @catalog_router.post("/api/v1/trips/{trip_id}/razorpay/create-order")
-def create_trip_razorpay_order(trip_id: str) -> dict[str, Any]:
+async def create_trip_razorpay_order(trip_id: str, request: Request) -> dict[str, Any]:
+    await _verify_catalog_trip_access(request, trip_id)
     try:
         return _agent.create_razorpay_order(trip_id=trip_id)
     except ValueError as exc:
@@ -338,10 +362,12 @@ def create_trip_razorpay_order(trip_id: str) -> dict[str, Any]:
 
 
 @catalog_router.post("/api/v1/trips/{trip_id}/razorpay/complete-payment")
-def complete_trip_razorpay_payment(
+async def complete_trip_razorpay_payment(
     trip_id: str,
     payload: CompletePaymentRequest,
+    request: Request,
 ) -> dict[str, Any]:
+    await _verify_catalog_trip_access(request, trip_id)
     try:
         return _agent.complete_payment_and_issue_tickets(
             trip_id=trip_id,

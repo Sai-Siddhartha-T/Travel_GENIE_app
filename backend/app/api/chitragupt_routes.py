@@ -1,0 +1,448 @@
+"""FastAPI routes for GENIE — CHITRAGUPT (Gemini Live 1 session + tool bridge)."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.errors import AppError
+from app.db.engine import async_session_factory
+from app.db.models.chitragupt import ChitraguptSession, ChitraguptToolAuditLog
+from app.db.models.conversation import ConversationMessage
+from app.db.models.trip import Trip
+from app.db.models.workflow_run import WorkflowRun
+from app.schemas.chitragupt import (
+    ChitraguptAuditItemOut,
+    ChitraguptCommandRequest,
+    ChitraguptCommandResponse,
+    ChitraguptConfirmationActionRequest,
+    ChitraguptMemoryCreateRequest,
+    ChitraguptSessionCreateRequest,
+    ChitraguptSessionCreateResponse,
+    ChitraguptToolExecuteRequest,
+    ChitraguptToolExecuteResponse,
+    ChitraguptTranscriptSyncRequest,
+)
+from app.schemas.conversation import ConversationMessageCreateRequest
+from app.services.chitragupt_command import execute_chitragupt_command
+from app.services.chitragupt_live import close_chitragupt_session, create_chitragupt_session
+from app.services.chitragupt_memory import (
+    delete_user_memory,
+    get_behavior_summary,
+    get_past_bookings_context,
+    recall_relevant_memories,
+    upsert_user_memory,
+)
+from app.services.chitragupt_tools import TOOL_REGISTRY, execute_chitragupt_tool
+from app.services.conversation import submit_user_message
+from app.workflows.runtime import WorkflowRuntime
+
+chitragupt_router = APIRouter(prefix="/api/chitragupt", tags=["chitragupt"])
+
+TRIP_TOKEN_HEADER = "X-Trip-Access-Token"
+SESSION_TOKEN_HEADER = "X-Chitragupt-Session-Token"
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def _get_session():
+    async with async_session_factory() as session:
+        yield session
+
+
+def _get_runtime(request: Request) -> WorkflowRuntime | None:
+    return getattr(request.app.state, "workflow_runtime", None)
+
+
+def _require_trip_access(request: Request, trip: Trip) -> None:
+    if trip.access_token_hash is None:
+        raise AppError("trip_access_not_configured", "Trip access token not configured", 403)
+    supplied = request.headers.get(TRIP_TOKEN_HEADER)
+    if not supplied:
+        raise AppError("missing_access_token", f"{TRIP_TOKEN_HEADER} header is required", 401)
+    if not hmac.compare_digest(trip.access_token_hash, _hash_token(supplied)):
+        raise AppError("invalid_access_token", "Trip access token is invalid", 403)
+
+
+def _require_cg_session_access(request: Request, cg_session: ChitraguptSession) -> None:
+    supplied = request.headers.get(SESSION_TOKEN_HEADER)
+    if not supplied:
+        raise AppError("missing_session_token", f"{SESSION_TOKEN_HEADER} header is required", 401)
+    if not hmac.compare_digest(cg_session.session_token_hash, _hash_token(supplied)):
+        raise AppError("invalid_session_token", "Chitragupt session token is invalid", 403)
+
+
+@chitragupt_router.post("/sessions", response_model=ChitraguptSessionCreateResponse)
+async def start_chitragupt_session(
+    payload: ChitraguptSessionCreateRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> ChitraguptSessionCreateResponse:
+    async with session.begin():
+        trip: Trip | None = None
+        run: WorkflowRun | None = None
+        if payload.trip_id is not None:
+            trip = await session.get(Trip, payload.trip_id)
+            if trip is None:
+                raise AppError("trip_not_found", "Trip not found", 404)
+            _require_trip_access(request, trip)
+            run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
+
+        try:
+            cg_session, session_token, client_token, live_supported, degraded_reason = (
+                await create_chitragupt_session(
+                    session=session,
+                    trip=trip,
+                    run=run,
+                    language_code=payload.language_code,
+                    current_page=payload.current_page,
+                    origin=payload.origin,
+                    destination=payload.destination,
+                    preferred_voice=payload.preferred_voice,
+                )
+            )
+        except PermissionError as exc:
+            raise AppError("session_limit_reached", str(exc), 429) from exc
+
+        return ChitraguptSessionCreateResponse(
+            session_id=cg_session.id,
+            interaction_id=cg_session.interaction_id,
+            client_token=client_token,
+            expires_at=cg_session.client_token_expires_at,
+            model=cg_session.model,
+            voice=cg_session.voice,
+            language_code=cg_session.language_code,
+            session_access_token=session_token,
+            tools_count=len(TOOL_REGISTRY),
+            live_supported=live_supported,
+            degraded_reason=degraded_reason,
+            trip_id=cg_session.trip_id,
+            conversation_id=cg_session.conversation_id,
+        )
+
+
+@chitragupt_router.post("/sessions/{session_id}/close")
+async def end_chitragupt_session(
+    session_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    async with session.begin():
+        cg_session = await session.get(ChitraguptSession, session_id)
+        if cg_session is None:
+            raise AppError("session_not_found", "Chitragupt session not found", 404)
+        _require_cg_session_access(request, cg_session)
+        await close_chitragupt_session(session, cg_session)
+    return {"session_id": str(session_id), "status": "closed"}
+
+
+@chitragupt_router.post("/tools/execute", response_model=ChitraguptToolExecuteResponse)
+async def execute_tool_bridge(
+    payload: ChitraguptToolExecuteRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> ChitraguptToolExecuteResponse:
+    runtime = _get_runtime(request)
+    async with session.begin():
+        cg_session = await session.get(ChitraguptSession, payload.session_id)
+        if cg_session is None:
+            raise AppError("session_not_found", "Chitragupt session not found", 404)
+        _require_cg_session_access(request, cg_session)
+        if cg_session.status != "active":
+            raise AppError("session_inactive", "Chitragupt session is no longer active", 409)
+
+        effective_trip_id = payload.trip_id or cg_session.trip_id
+        trip: Trip | None = None
+        if effective_trip_id is not None:
+            trip = await session.get(Trip, effective_trip_id)
+            if trip is None:
+                raise AppError("trip_not_found", "Trip not found", 404)
+            _require_trip_access(request, trip)
+            cg_session.trip_id = trip.id
+
+        return await execute_chitragupt_tool(
+            session=session,
+            cg_session=cg_session,
+            tool_call_id=payload.tool_call_id,
+            tool_name=payload.tool_name,
+            raw_arguments=payload.arguments,
+            trip=trip,
+            runtime=runtime,
+            idempotency_key=payload.idempotency_key,
+        )
+
+
+@chitragupt_router.post("/confirm", response_model=ChitraguptToolExecuteResponse)
+async def confirm_hitl_action(
+    payload: ChitraguptConfirmationActionRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> ChitraguptToolExecuteResponse:
+    runtime = _get_runtime(request)
+    async with session.begin():
+        cg_session = await session.get(ChitraguptSession, payload.session_id)
+        if cg_session is None:
+            raise AppError("session_not_found", "Chitragupt session not found", 404)
+        _require_cg_session_access(request, cg_session)
+
+        audit = await session.get(ChitraguptToolAuditLog, payload.audit_id, with_for_update=True)
+        if audit is None or audit.session_id != cg_session.id:
+            raise AppError("audit_not_found", "Pending confirmation not found", 404)
+        if audit.confirmation_status != "pending" or not audit.confirmation_token_hash:
+            raise AppError("confirmation_already_resolved", "This confirmation has already been processed or expired", 409)
+        if not hmac.compare_digest(audit.confirmation_token_hash, _hash_token(payload.confirmation_token)):
+            raise AppError("invalid_confirmation_token", "Confirmation token is invalid", 403)
+
+        effective_trip_id = payload.trip_id or audit.trip_id or cg_session.trip_id
+        trip: Trip | None = None
+        if effective_trip_id is not None:
+            trip = await session.get(Trip, effective_trip_id)
+            if trip is None:
+                raise AppError("trip_not_found", "Trip not found", 404)
+            _require_trip_access(request, trip)
+
+        if payload.action == "cancel":
+            audit.confirmation_status = "cancelled"
+            audit.execution_status = "blocked"
+            audit.confirmation_token_hash = None
+            audit.result_summary = "Cancelled by user confirmation control"
+            await session.flush()
+            return ChitraguptToolExecuteResponse(
+                audit_id=audit.id,
+                tool_call_id=audit.tool_call_id,
+                tool_name=audit.tool_name,
+                status="blocked",
+                requires_confirmation=True,
+                result={"cancelled": True, "message": "Action cancelled safely."},
+            )
+
+        return await execute_chitragupt_tool(
+            session=session,
+            cg_session=cg_session,
+            tool_call_id=audit.tool_call_id,
+            tool_name=audit.tool_name,
+            raw_arguments=audit.arguments_json or {},
+            trip=trip,
+            runtime=runtime,
+            idempotency_key=audit.idempotency_key,
+            confirmed_audit=audit,
+        )
+
+
+@chitragupt_router.post("/transcript")
+async def sync_transcript(
+    payload: ChitraguptTranscriptSyncRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    async with session.begin():
+        cg_session = await session.get(ChitraguptSession, payload.session_id)
+        if cg_session is None:
+            raise AppError("session_not_found", "Chitragupt session not found", 404)
+        _require_cg_session_access(request, cg_session)
+
+        trip = await session.get(Trip, payload.trip_id)
+        if trip is None:
+            raise AppError("trip_not_found", "Trip not found", 404)
+        _require_trip_access(request, trip)
+
+        res = await submit_user_message(
+            session,
+            trip.id,
+            ConversationMessageCreateRequest(
+                content=payload.content,
+                idempotency_key=payload.idempotency_key,
+            ),
+        )
+        msg = await session.get(ConversationMessage, res.message_id)
+        if msg is not None:
+            msg.role = payload.role
+            msg.status = "completed"
+            meta = dict(msg.metadata_json or {})
+            meta.update(
+                {
+                    "source": payload.source,
+                    "language_code": payload.language_code or cg_session.language_code,
+                    "chitragupt_session_id": str(cg_session.id),
+                }
+            )
+            msg.metadata_json = meta
+        cg_session.trip_id = trip.id
+        cg_session.conversation_id = res.conversation_id
+        await session.flush()
+
+    return {
+        "conversation_id": str(res.conversation_id),
+        "message_id": str(res.message_id),
+        "status": "synced",
+    }
+
+
+@chitragupt_router.get("/sessions/{session_id}/audit", response_model=list[ChitraguptAuditItemOut])
+async def get_session_audit(
+    session_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> list[ChitraguptAuditItemOut]:
+    cg_session = await session.get(ChitraguptSession, session_id)
+    if cg_session is None:
+        raise AppError("session_not_found", "Chitragupt session not found", 404)
+    _require_cg_session_access(request, cg_session)
+    rows = (
+        await session.scalars(
+            select(ChitraguptToolAuditLog)
+            .where(ChitraguptToolAuditLog.session_id == session_id)
+            .order_by(ChitraguptToolAuditLog.created_at.desc())
+            .limit(30)
+        )
+    ).all()
+    return [
+        ChitraguptAuditItemOut(
+            id=r.id,
+            tool_name=r.tool_name,
+            tool_call_id=r.tool_call_id,
+            requires_confirmation=r.requires_confirmation,
+            confirmation_status=r.confirmation_status,
+            execution_status=r.execution_status,
+            result_summary=r.result_summary,
+            error_code=r.error_code,
+            duration_ms=r.duration_ms,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@chitragupt_router.post("/command", response_model=ChitraguptCommandResponse)
+async def run_chitragupt_command(
+    payload: ChitraguptCommandRequest,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> ChitraguptCommandResponse:
+    runtime = _get_runtime(request)
+    async with session.begin():
+        trip: Trip | None = None
+        run: WorkflowRun | None = None
+        if payload.trip_id is not None:
+            trip = await session.get(Trip, payload.trip_id)
+            if trip is None:
+                raise AppError("trip_not_found", "Trip not found", 404)
+            _require_trip_access(request, trip)
+            run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
+
+        cg_session: ChitraguptSession | None = None
+        session_access_token: str | None = request.headers.get(SESSION_TOKEN_HEADER)
+        if payload.session_id is not None:
+            cg_session = await session.get(ChitraguptSession, payload.session_id)
+            if cg_session is not None:
+                if session_access_token:
+                    _require_cg_session_access(request, cg_session)
+                else:
+                    cg_session = None
+
+        if cg_session is None or cg_session.status != "active" or not session_access_token:
+            import secrets
+            from datetime import datetime, timedelta, timezone
+            from uuid import uuid4
+            from app.core.config import settings
+
+            now = datetime.now(timezone.utc)
+            session_access_token = secrets.token_urlsafe(32)
+            cg_session = ChitraguptSession(
+                id=uuid4(),
+                trip_id=trip.id if trip else None,
+                conversation_id=None,
+                interaction_id=None,
+                model=settings.gemini_live_model,
+                voice=settings.gemini_live_voice,
+                language_code=payload.language_code,
+                current_page=payload.current_page,
+                status="active",
+                session_token_hash=_hash_token(session_access_token),
+                client_token_expires_at=now + timedelta(seconds=settings.gemini_live_session_ttl_seconds),
+                created_at=now,
+            )
+            session.add(cg_session)
+            await session.flush()
+        else:
+            if trip is not None and cg_session.trip_id is None:
+                cg_session.trip_id = trip.id
+            cg_session.current_page = payload.current_page
+            cg_session.language_code = payload.language_code
+
+        return await execute_chitragupt_command(
+            session=session,
+            cg_session=cg_session,
+            session_access_token=session_access_token,
+            text=payload.text,
+            trip=trip,
+            run=run,
+            runtime=runtime,
+            current_page=payload.current_page,
+            language_code=payload.language_code,
+            source=payload.source,
+            origin=payload.origin,
+            destination=payload.destination,
+        )
+
+
+@chitragupt_router.get("/memory")
+async def get_chitragupt_memory(
+    query: str = "",
+    limit: int = 20,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    safe_limit = max(1, min(50, limit))
+    memories = await recall_relevant_memories(session, query=query, limit=safe_limit)
+    behavior = await get_behavior_summary(session, limit=30)
+    past_bookings = await get_past_bookings_context(session, limit=10)
+    return {
+        "memories": memories,
+        "behavior": behavior,
+        "past_bookings": past_bookings,
+    }
+
+
+@chitragupt_router.post("/memory")
+async def create_chitragupt_memory(
+    payload: ChitraguptMemoryCreateRequest,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    async with session.begin():
+        row = await upsert_user_memory(
+            session,
+            memory_type=payload.memory_type,
+            memory_key=payload.memory_key,
+            content=payload.content,
+            trip_id=payload.trip_id,
+            source="explicit",
+            confidence=1.0,
+        )
+    return {
+        "id": str(row.id),
+        "memory_type": row.memory_type,
+        "memory_key": row.memory_key,
+        "content": row.content,
+        "confidence": row.confidence,
+        "source": row.source,
+        "updated_at": row.updated_at.isoformat(),
+    }
+
+
+@chitragupt_router.delete("/memory/{memory_id}")
+async def remove_chitragupt_memory(
+    memory_id: UUID,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    async with session.begin():
+        deleted = await delete_user_memory(session, memory_id=memory_id)
+    if not deleted:
+        raise AppError("memory_not_found", "Memory entry not found", 404)
+    return {"id": str(memory_id), "deleted": True}

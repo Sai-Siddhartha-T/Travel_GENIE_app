@@ -10,6 +10,7 @@ if sys.platform == "win32":
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from app.api.errors import (  # noqa: E402
     AppError,
@@ -53,6 +54,14 @@ app = FastAPI(
     version="0.1.0",
     description="Domestic India trip planning with LangGraph + bounded AutoGen.",
     lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 app.add_middleware(RequestContextMiddleware)
 app.add_exception_handler(AppError, app_error_handler)

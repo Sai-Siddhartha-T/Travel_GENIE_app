@@ -1313,8 +1313,10 @@ async def ready(
 
 
 from app.api.catalog_routes import catalog_router  # noqa: E402
+from app.api.chitragupt_routes import chitragupt_router  # noqa: E402
 
 router.include_router(catalog_router)
+router.include_router(chitragupt_router)
 
 
 @router.get("/api/trips/{trip_id}/hotelbeds/availability")

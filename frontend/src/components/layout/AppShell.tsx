@@ -2,6 +2,7 @@ import { Compass, Globe, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { SUPPORTED_LANGUAGES, useI18n, type LanguageCode } from "../../i18n/translations";
+import { ChitraguptDock } from "../../features/chitragupt/components/ChitraguptDock";
 
 export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -117,6 +118,7 @@ export function AppShell() {
       >
         <Outlet />
       </main>
+      <ChitraguptDock />
     </div>
   );
 }

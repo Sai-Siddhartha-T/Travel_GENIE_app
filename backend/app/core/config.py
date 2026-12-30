@@ -65,7 +65,6 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = Field(default=1024, ge=1, le=32768)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
-    ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_base_url: str = Field(default="http://localhost:11434")
 
     # Deterministic product limits.
@@ -88,6 +87,15 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: SecretStr | None = None
     razorpay_base_url: str = "https://api.razorpay.com/v1"
     razorpay_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
+
+    # GENIE — CHITRAGUPT (Gemini Live 1 real-time speech-to-speech OS)
+    gemini_live_model: str = "gemini-live-1"
+    gemini_live_voice: str = "Fola"
+    gemini_live_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
+    gemini_live_session_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    gemini_live_max_concurrent_sessions: int = Field(default=20, ge=1, le=200)
+    chitragupt_guest_session_secret: SecretStr | None = None
+    cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     log_level: str = "INFO"
 
