@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import gsap from "gsap";
-import { ArrowLeftRight, ArrowRight, Layers, MapPin, Search } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Layers, MapPin, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { listAllDestinations } from "../api/platform";
@@ -76,29 +76,42 @@ export function LandingPage() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [planningMode, setPlanningMode] = useState<PlanningMode>("city_to_city");
-  const [withinCityName, setWithinCityName] = useState("Pune");
+  const [withinCityId, setWithinCityId] = useState<string>("pune");
+  const [multiStopIds, setMultiStopIds] = useState<string[]>(["pune", "goa", "kochi"]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<TravelCategory | null>(null);
   const allDestQuery = useQuery({
     queryKey: ["all-destinations"],
     queryFn: listAllDestinations,
     staleTime: 10 * 60 * 1000,
   });
-  const allFiftyDestinations = allDestQuery.data?.items ?? [];
-  const [selectedCategory, setSelectedCategory] = useState<TravelCategory | null>(null);
+  const maxMultiStops = allDestQuery.data?.max_multi_destinations ?? 10;
+
   const [originHero, setOriginHero] = useState<string | null>(null);
   const [destHero, setDestHero] = useState<string | null>(null);
+  const [multiHeroes, setMultiHeroes] = useState<Record<string, string | null>>({});
   const heroContentRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
 
+  const withinCity = useMemo(
+    () => CITIES.find((c) => c.id === withinCityId) ?? CITIES[0]!,
+    [withinCityId]
+  );
+  const multiCities = useMemo(
+    () => multiStopIds.map((id) => CITIES.find((c) => c.id === id) ?? CITIES[0]!),
+    [multiStopIds]
+  );
   const originPlaces = useMemo(() => getCityFamousPlaces(origin), [origin]);
 
   useEffect(() => {
     let active = true;
-    loadCityHeroImage(origin.id).then((u) => active && setOriginHero(u));
+    loadCityHeroImage(planningMode === "within_city" ? withinCity.id : origin.id).then(
+      (u) => active && setOriginHero(u)
+    );
     return () => {
       active = false;
     };
-  }, [origin.id]);
+  }, [origin.id, withinCity.id, planningMode]);
 
   useEffect(() => {
     let active = true;
@@ -113,6 +126,20 @@ export function LandingPage() {
   }, [destination]);
 
   useEffect(() => {
+    if (planningMode !== "multi_destination") return;
+    let active = true;
+    for (const c of multiCities) {
+      if (multiHeroes[c.id] !== undefined) continue;
+      loadCityHeroImage(c.id).then((u) => {
+        if (active) setMultiHeroes((prev) => ({ ...prev, [c.id]: u }));
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [planningMode, multiCities, multiHeroes]);
+
+  useEffect(() => {
     const el = heroContentRef.current;
     if (!el) return;
     const ctx = gsap.context(() => {
@@ -123,7 +150,7 @@ export function LandingPage() {
       );
     }, el);
     return () => ctx.revert();
-  }, [origin.id, destination?.id]);
+  }, [origin.id, destination?.id, withinCity.id, planningMode, multiStopIds.length]);
 
   const filteredCities = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -139,15 +166,22 @@ export function LandingPage() {
     });
   }, [searchQuery, selectedCategory]);
 
-  const activeScene = getCitySceneConfig((destination ?? origin).id);
+  const activeScene = getCitySceneConfig(
+    planningMode === "within_city"
+      ? withinCity.id
+      : planningMode === "multi_destination"
+      ? (multiCities[0]?.id ?? origin.id)
+      : (destination ?? origin).id
+  );
 
   const handlePlanTrip = () => {
     if (planningMode === "within_city") {
-      navigate(`/plan?mode=within_city&destination=${encodeURIComponent(withinCityName)}`);
+      navigate(`/plan?mode=within_city&destination=${encodeURIComponent(withinCity.name)}`);
       return;
     }
     if (planningMode === "multi_destination") {
-      navigate("/plan?mode=multi_destination");
+      const encoded = multiCities.map((c) => `${encodeURIComponent(c.name)}:2`).join(",");
+      navigate(`/plan?mode=multi_destination&stops=${encoded}`);
       return;
     }
     if (!destination) return;
@@ -156,32 +190,78 @@ export function LandingPage() {
     );
   };
 
+  const addMultiStop = () => {
+    if (multiStopIds.length >= maxMultiStops) return;
+    const used = new Set(multiStopIds);
+    const next = CITIES.find((c) => !used.has(c.id)) ?? CITIES[0]!;
+    setMultiStopIds((prev) => [...prev, next.id]);
+  };
+
+  const showBottomCards =
+    planningMode === "within_city" ||
+    planningMode === "multi_destination" ||
+    Boolean(destination);
+
   return (
     <div className="relative isolate min-h-[calc(100vh-4rem)] w-full overflow-hidden bg-stone-950 text-white">
-      {/* Edge-to-edge full-screen VFX City Showcase Backdrop */}
-      <div className="absolute inset-0 z-0 grid w-full grid-cols-1 md:grid-cols-2">
-        <div className={destination ? "relative h-full w-full" : "relative h-full w-full md:col-span-2"}>
+      {/* Edge-to-edge full-screen VFX City Showcase Backdrop — adapts to chosen mode! */}
+      {planningMode === "within_city" ? (
+        <div className="absolute inset-0 z-0 w-full">
           <CityVfxStage
-            key={`origin-${origin.id}`}
-            city={origin}
-            role="Origin"
+            key={`within-${withinCity.id}`}
+            city={withinCity}
+            role="Explore"
             fallbackHero={originHero}
-            paired={Boolean(destination)}
+            paired
           />
         </div>
-
-        {destination && (
-          <div className="relative hidden h-full w-full border-l border-white/15 md:block">
+      ) : planningMode === "multi_destination" ? (
+        <div
+          className="absolute inset-0 z-0 grid w-full"
+          style={{
+            gridTemplateColumns: `repeat(${Math.min(multiCities.length, 4)}, minmax(0, 1fr))`,
+          }}
+        >
+          {multiCities.slice(0, 4).map((city, idx) => (
+            <div
+              key={`multi-${idx}-${city.id}`}
+              className={`relative h-full w-full ${idx > 0 ? "border-l border-white/15" : ""}`}
+            >
+              <CityVfxStage
+                city={city}
+                role={`Stop ${idx + 1}`}
+                fallbackHero={multiHeroes[city.id] ?? null}
+                paired
+                compact={multiCities.length >= 3}
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="absolute inset-0 z-0 grid w-full grid-cols-1 md:grid-cols-2">
+          <div className={destination ? "relative h-full w-full" : "relative h-full w-full md:col-span-2"}>
             <CityVfxStage
-              key={`dest-${destination.id}`}
-              city={destination}
-              role="Destination"
-              fallbackHero={destHero}
-              paired
+              key={`origin-${origin.id}`}
+              city={origin}
+              role="Origin"
+              fallbackHero={originHero}
+              paired={Boolean(destination)}
             />
           </div>
-        )}
-      </div>
+
+          {destination && (
+            <div className="relative hidden h-full w-full border-l border-white/15 md:block">
+              <CityVfxStage
+                key={`dest-${destination.id}`}
+                city={destination}
+                role="Destination"
+                fallbackHero={destHero}
+                paired
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Foreground Glass Travel OS Controls */}
       <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-6 py-7 sm:px-8">
@@ -198,37 +278,60 @@ export function LandingPage() {
 
         <div
           ref={heroContentRef}
-          className={`pointer-events-auto my-auto space-y-6 py-6 ${destination ? "pb-48 md:pb-52" : ""}`}
+          className={`pointer-events-auto my-auto space-y-5 py-6 ${showBottomCards ? "pb-48 md:pb-52" : ""}`}
         >
           <div className="tg-glass-card max-w-3xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
             <div className="hero-stagger flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
               <MapPin className="h-3.5 w-3.5" />
-              <span>
-                {origin.name}, {origin.state}
-              </span>
-              {destination && (
-                <>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                  <span>
-                    {destination.name}, {destination.state}
+              {planningMode === "within_city" ? (
+                <span>{withinCity.name}, {withinCity.state}</span>
+              ) : planningMode === "multi_destination" ? (
+                multiCities.map((c, idx) => (
+                  <span key={`crumb-${idx}-${c.id}`} className="inline-flex items-center gap-1.5">
+                    {idx > 0 && <ArrowRight className="h-3.5 w-3.5" />}
+                    <span>{c.name}</span>
                   </span>
+                ))
+              ) : (
+                <>
+                  <span>{origin.name}, {origin.state}</span>
+                  {destination && (
+                    <>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>{destination.name}, {destination.state}</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
             <h1 className="hero-stagger font-display text-4xl font-bold tracking-tight text-slate-950 sm:text-5xl">
-              {destination ? `${origin.name} to ${destination.name}` : `${origin.name} — Travel Operating System`}
+              {planningMode === "within_city"
+                ? `Explore ${withinCity.name}`
+                : planningMode === "multi_destination"
+                ? multiCities.map((c) => c.name).join(" → ")
+                : destination
+                ? `${origin.name} to ${destination.name}`
+                : `${origin.name} — Explore India`}
             </h1>
             <p className="hero-stagger max-w-2xl text-sm font-medium leading-relaxed text-slate-950 sm:text-base">
-              {destination ? destination.description : origin.description}
+              {planningMode === "within_city"
+                ? withinCity.description
+                : planningMode === "multi_destination"
+                ? `${multiCities.length} connected stops across India. Pick as many destinations as you want and we'll link each stop smoothly to the next.`
+                : destination
+                ? destination.description
+                : origin.description}
             </p>
             <p className="hero-stagger text-xs font-medium text-slate-950">
-              {(destination ?? origin).visualTheme}
-              <span className="px-2 text-slate-700">•</span>
-              {(destination ?? origin).languages.join(" · ")}
+              {planningMode === "within_city"
+                ? `${withinCity.visualTheme} • ${withinCity.languages.join(" · ")}`
+                : planningMode === "multi_destination"
+                ? `${CITIES.length} destinations available • Showing ${Math.min(multiCities.length, 4)} of ${multiCities.length} live panels`
+                : `${(destination ?? origin).visualTheme} • ${(destination ?? origin).languages.join(" · ")}`}
             </p>
 
-            {/* Single-city 4 famous places photo cards when no destination is selected yet */}
-            {!destination && (
+            {/* Single-city 4 famous places photo cards when City-to-City has no destination picked yet */}
+            {planningMode === "city_to_city" && !destination && (
               <div className="hero-stagger grid max-w-4xl grid-cols-2 gap-3 pt-2 sm:grid-cols-4">
                 {originPlaces.map((place, idx) => (
                   <div
@@ -275,7 +378,7 @@ export function LandingPage() {
                   htmlFor="os-origin"
                   className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
                 >
-                  {t.origin}
+                  {t.origin} ({CITIES.length})
                 </label>
                 <select
                   id="os-origin"
@@ -306,7 +409,7 @@ export function LandingPage() {
                   htmlFor="os-dest"
                   className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
                 >
-                  {t.destination}
+                  {t.destination} ({CITIES.length})
                 </label>
                 <select
                   id="os-dest"
@@ -344,44 +447,89 @@ export function LandingPage() {
                   htmlFor="os-within-city"
                   className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
                 >
-                  Choose City to Explore
+                  Choose City to Explore ({CITIES.length} Indian Destinations)
                 </label>
                 <select
                   id="os-within-city"
-                  value={withinCityName}
-                  onChange={(e) => {
-                    const nextName = e.target.value;
-                    setWithinCityName(nextName);
-                    const match = CITIES.find((c) => c.name.toLowerCase() === nextName.toLowerCase());
-                    if (match) selectOrigin(match.id);
-                  }}
+                  value={withinCityId}
+                  onChange={(e) => setWithinCityId(e.target.value)}
                   className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
                 >
-                  {allFiftyDestinations.length > 0
-                    ? allFiftyDestinations.map((d) => (
-                        <option key={d.id} value={d.name}>
-                          {d.name}, {d.state}
-                        </option>
-                      ))
-                    : CITIES.map((c) => (
-                        <option key={c.id} value={c.name}>
-                          {c.name}, {c.state}
-                        </option>
-                      ))}
+                  {CITIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}, {c.state}
+                    </option>
+                  ))}
                 </select>
               </div>
               <Button variant="primary" size="lg" onClick={handlePlanTrip} className="w-full md:w-auto">
-                Explore {withinCityName}
+                Explore {withinCity.name}
               </Button>
             </div>
             ) : (
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <p className="text-sm font-semibold text-slate-950">
-                Plan a connected journey across 2 to 10 Indian destinations in order.
-              </p>
-              <Button variant="primary" size="lg" onClick={handlePlanTrip} className="w-full md:w-auto">
-                Start Multi-City Trip
-              </Button>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {multiStopIds.map((id, idx) => (
+                  <div
+                    key={`stop-ctl-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/60 bg-white/65 px-2 py-1.5"
+                  >
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-900 text-[10px] font-bold text-white">
+                      {idx + 1}
+                    </span>
+                    <select
+                      aria-label={`Multi-city stop ${idx + 1}`}
+                      value={id}
+                      onChange={(e) =>
+                        setMultiStopIds((prev) =>
+                          prev.map((x, i) => (i === idx ? e.target.value : x))
+                        )
+                      }
+                      className="rounded-md bg-transparent px-1 py-0.5 text-xs font-bold text-slate-950 focus:outline-none"
+                    >
+                      {CITIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    {multiStopIds.length > 2 && (
+                      <button
+                        type="button"
+                        aria-label={`Remove stop ${idx + 1}`}
+                        onClick={() =>
+                          setMultiStopIds((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="rounded p-0.5 text-rose-900 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {idx < multiStopIds.length - 1 && (
+                      <ArrowRight className="h-3.5 w-3.5 text-emerald-900" />
+                    )}
+                  </div>
+                ))}
+                {multiStopIds.length < maxMultiStops && (
+                  <button
+                    type="button"
+                    onClick={addMultiStop}
+                    className="inline-flex items-center gap-1 rounded-xl border border-dashed border-emerald-900/60 bg-white/40 px-3 py-1.5 text-xs font-bold text-emerald-950 hover:bg-white/65"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add City ({multiStopIds.length}/{maxMultiStops})
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-900">
+                  Route: {multiCities.map((c) => c.name).join(" → ")}
+                </p>
+                <Button variant="primary" size="md" onClick={handlePlanTrip}>
+                  Start Multi-City Trip
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
             )}
           </div>

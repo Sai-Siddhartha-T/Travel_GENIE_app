@@ -10,11 +10,13 @@ export function CityVfxStage({
   role,
   fallbackHero,
   paired,
+  compact = false,
 }: {
   city: CityRecord;
-  role: "Origin" | "Destination";
+  role: string;
   fallbackHero: string | null;
   paired: boolean;
+  compact?: boolean;
 }) {
   const places = useMemo(() => getCityFamousPlaces(city), [city]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -98,21 +100,23 @@ export function CityVfxStage({
 
       {/* 4 Famous Places VFX 3D Swipe-Up Card Dock */}
       {paired && (
-        <div ref={cardsRef} className="relative z-10 mt-auto px-5 pb-7 pt-24 sm:px-8">
+        <div ref={cardsRef} className={`relative z-10 mt-auto ${compact ? "px-3 pb-5 pt-16" : "px-5 pb-7 pt-24 sm:px-8"}`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span
               className="inline-flex items-center gap-1.5 rounded-full border bg-stone-950/75 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-white backdrop-blur-md"
               style={{ borderColor: `${city.accentColor}99` }}
             >
               <MapPin className="h-3 w-3" style={{ color: city.accentColor }} />
-              {role}: {city.name}, {city.state}
+              {role}: {city.name}{compact ? "" : `, ${city.state}`}
             </span>
-            <span className="rounded-full bg-stone-950/60 px-2.5 py-0.5 text-[11px] font-medium text-white/75 backdrop-blur-sm">
-              Now Showing: <strong className="text-white">{activePlace?.name}</strong>
-            </span>
+            {!compact && (
+              <span className="rounded-full bg-stone-950/60 px-2.5 py-0.5 text-[11px] font-medium text-white/75 backdrop-blur-sm">
+                Now Showing: <strong className="text-white">{activePlace?.name}</strong>
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <div className={`grid gap-2 ${compact ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-4 gap-2.5"}`}>
             {places.map((place, idx) => {
               const isActive = idx === activeIdx;
               return (
@@ -126,7 +130,7 @@ export function CityVfxStage({
                       : "border-white/15 opacity-80 hover:-translate-y-0.5 hover:opacity-100"
                   }`}
                 >
-                  <div className="relative h-24 w-full overflow-hidden bg-stone-900 sm:h-28">
+                  <div className={`relative w-full overflow-hidden bg-stone-900 ${compact ? "h-16" : "h-24 sm:h-28"}`}>
                     <img
                       src={place.image}
                       alt={place.name}

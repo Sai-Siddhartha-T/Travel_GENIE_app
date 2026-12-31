@@ -242,7 +242,11 @@ export function WithinCityPlannerCard({ defaultCity = "Pune" }: { defaultCity?: 
   );
 }
 
-export function MultiDestinationPlannerCard() {
+export function MultiDestinationPlannerCard({
+  initialStops,
+}: {
+  initialStops?: MultiStopInput[];
+}) {
   const navigate = useNavigate();
   const today = new Date();
   const defaultStart = new Date(today.getTime() + 10 * 86400000).toISOString().slice(0, 10);
@@ -251,11 +255,15 @@ export function MultiDestinationPlannerCard() {
   const destinations = destQuery.data?.items ?? [];
   const maxStops = destQuery.data?.max_multi_destinations ?? 10;
 
-  const [stops, setStops] = useState<MultiStopInput[]>([
-    { destination: "Pune", stay_days: 2, transport_mode_in: null },
-    { destination: "Goa", stay_days: 3, transport_mode_in: "FLIGHT" },
-    { destination: "Kochi", stay_days: 2, transport_mode_in: "RAIL" },
-  ]);
+  const [stops, setStops] = useState<MultiStopInput[]>(
+    initialStops && initialStops.length >= 2
+      ? initialStops
+      : [
+          { destination: "Pune", stay_days: 2, transport_mode_in: null },
+          { destination: "Goa", stay_days: 3, transport_mode_in: "FLIGHT" },
+          { destination: "Kochi", stay_days: 2, transport_mode_in: "RAIL" },
+        ]
+  );
   const [startDate, setStartDate] = useState(defaultStart);
   const [travellers, setTravellers] = useState(2);
   const [totalBudget, setTotalBudget] = useState(45000);

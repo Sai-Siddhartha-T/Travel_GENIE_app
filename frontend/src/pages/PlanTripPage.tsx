@@ -159,7 +159,31 @@ export function PlanTripPage() {
               {planningMode === "within_city" ? (
                 <WithinCityPlannerCard defaultCity={activeDestName || "Pune"} />
               ) : planningMode === "multi_destination" ? (
-                <MultiDestinationPlannerCard />
+                <MultiDestinationPlannerCard
+                  initialStops={(() => {
+                    const raw = searchParams.get("stops");
+                    if (!raw) return undefined;
+                    const parsed = raw
+                      .split(",")
+                      .map((entry, idx) => {
+                        const [name, dStr] = entry.split(":");
+                        const clean = (name ?? "").trim();
+                        if (!clean) return null;
+                        const days = Math.max(1, Number(dStr) || 2);
+                        return {
+                          destination: clean,
+                          stay_days: days,
+                          transport_mode_in: idx === 0 ? null : "FLIGHT",
+                        };
+                      })
+                      .filter(Boolean) as Array<{
+                        destination: string;
+                        stay_days: number;
+                        transport_mode_in: string | null;
+                      }>;
+                    return parsed.length >= 2 ? parsed : undefined;
+                  })()}
+                />
               ) : (
                 <>
                   <div
