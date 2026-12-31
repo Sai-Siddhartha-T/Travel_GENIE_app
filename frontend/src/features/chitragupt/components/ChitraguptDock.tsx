@@ -350,7 +350,7 @@ export function ChitraguptDock() {
       <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
-        className="tg-glass-card inline-flex items-center gap-2.5 rounded-full border border-white/60 px-4 py-2 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.78),0_10px_28px_rgba(15,23,42,0.22)] transition-all hover:brightness-105"
+        className="tg-glass-card inline-flex items-center gap-2 rounded-full border border-white/60 px-3 py-1.5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.78),0_10px_28px_rgba(15,23,42,0.22)] transition-all hover:brightness-105 sm:gap-2.5 sm:px-4 sm:py-2"
       >
         <span className={`h-2.5 w-2.5 rounded-full ${STATE_DOT[state]}`} />
         <span className="font-display text-xs font-bold tracking-wide text-slate-950">
@@ -359,7 +359,7 @@ export function ChitraguptDock() {
         {isConnected ? (
           <AudioWaveform level={audioLevel} state={state} compact />
         ) : (
-          <span className="text-[11px] font-semibold text-slate-900">{STATE_LABEL[state]}</span>
+          <span className="hidden text-[11px] font-semibold text-slate-900 sm:inline">{STATE_LABEL[state]}</span>
         )}
         {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
       </button>

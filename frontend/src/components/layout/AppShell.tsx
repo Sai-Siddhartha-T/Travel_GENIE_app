@@ -66,7 +66,7 @@ export function AppShell() {
                 aria-label="Select UI language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as LanguageCode)}
-                className="max-w-[140px] bg-transparent text-xs font-bold text-slate-950 focus:outline-none sm:max-w-none"
+                className="max-w-[92px] bg-transparent text-xs font-bold text-slate-950 focus:outline-none sm:max-w-none"
               >
                 {SUPPORTED_LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code} className="bg-white text-slate-900">

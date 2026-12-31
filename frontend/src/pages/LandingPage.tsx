@@ -360,7 +360,7 @@ export function LandingPage() {
 
         <div
           ref={heroContentRef}
-          className={`pointer-events-auto my-4 space-y-4 py-2 sm:my-auto sm:space-y-5 sm:py-6 ${showBottomCards ? "pb-24 sm:pb-64 md:pb-52" : ""}`}
+          className={`pointer-events-auto my-4 space-y-4 py-2 sm:my-auto sm:space-y-5 sm:py-6 ${showBottomCards ? "pb-52 sm:pb-64 md:pb-52" : "pb-20 sm:pb-6"}`}
         >
           <div className="tg-glass-card mx-auto w-full max-w-4xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
             <div className="hero-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
@@ -683,7 +683,7 @@ export function LandingPage() {
           </AnimatePresence>
         </div>
 
-        <p className="text-[10px] font-medium text-white/75 sm:hidden">
+        <p className="hidden text-[10px] font-medium text-white/75">
           {activeCity.name} ({activeScene?.artist ?? "Travel-Genie"} • {activeScene?.license ?? "Licensed"})
         </p>
       </div>
