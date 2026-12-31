@@ -63,6 +63,10 @@ export interface ChitraguptPlanDraft {
   selected_hotel?: Record<string, unknown>;
   nights?: number;
   duration_days?: number;
+  active_checkpoint?: string;
+  next_checkpoint?: string;
+  transport_strategy?: string;
+  hotel_strategy?: string;
   missing_fields?: string[];
   ready_to_launch?: boolean;
   launched_trip_id?: string;
@@ -79,13 +83,19 @@ export interface ChitraguptUIAction {
     | "highlight_day"
     | "highlight_place"
     | "bind_trip"
-    | "update_plan_draft";
+    | "update_plan_draft"
+    | "select_discover_cities"
+    | "trigger_auto_fill_places"
+    | "download_plan";
   path?: string | null;
   query_keys?: string[];
   trip_id?: string | null;
   trip_access_token?: string | null;
   day?: number | null;
   place_id?: string | null;
+  origin?: string | null;
+  destination?: string | null;
+  auto_launch?: boolean;
   plan_draft?: ChitraguptPlanDraft | null;
 }
 
@@ -101,6 +111,8 @@ export interface ChitraguptSessionResponse {
   tools_count: number;
   live_supported: boolean;
   degraded_reason: string | null;
+  thinking_level?: string;
+  task_type?: string;
   trip_id: string | null;
   conversation_id: string | null;
 }
@@ -134,12 +146,20 @@ export interface ChitraguptExecutedToolItem {
   result: Record<string, unknown>;
 }
 
+export interface ChitraguptThinkingInfo {
+  thinking_level: "minimal" | "low" | "medium" | "high" | string;
+  task_type: string;
+  ui_label: string;
+  status: "processing" | "completed" | string;
+}
+
 export interface ChitraguptCommandResponse {
   session_id: string;
   session_access_token: string;
   reply: string;
   engine: "gemini_agentic" | "fallback_planner";
   emotion: ChitraguptEmotionInfo;
+  thinking?: ChitraguptThinkingInfo | null;
   recalled_memories_count: number;
   saved_memory_keys: string[];
   executed_tools: ChitraguptExecutedToolItem[];

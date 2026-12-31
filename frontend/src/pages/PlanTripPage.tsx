@@ -25,7 +25,7 @@ export function PlanTripPage() {
   const [destHero, setDestHero] = useState<string | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
-  const { planDraft } = useChitragupt();
+  const { planDraft, autoFillPlacesNonce, downloadPlanNonce } = useChitragupt();
 
   useEffect(() => {
     if (planDraft?.origin) setActiveOriginName(planDraft.origin);
@@ -168,6 +168,8 @@ export function PlanTripPage() {
                 initialOrigin={initialOrigin}
                 initialDestination={initialDestination}
                 externalDraft={planDraft}
+                autoFillNonce={autoFillPlacesNonce}
+                downloadNonce={downloadPlanNonce}
                 isSubmitting={mutation.isPending}
                 submitError={mutation.error ? mutation.error.message : null}
                 onSubmit={(payload) => mutation.mutate(payload)}

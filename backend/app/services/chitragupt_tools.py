@@ -68,6 +68,10 @@ from app.services.booking_foundation import (
     create_booking_proposal,
 )
 from app.services.budget import calculate_budget_breakdown
+from app.services.chitragupt_brain import (
+    ask_unified_brain,
+    extract_trip_route_insights,
+)
 from app.services.chitragupt_memory import (
     get_past_bookings_context,
     recall_relevant_memories,
@@ -84,6 +88,15 @@ from app.services.razorpay_payments import create_razorpay_order_for_proposal
 from app.services.restaurant_intelligence import discover_restaurants, rank_restaurants
 from app.services.transport_intelligence import search_intercity_transport
 from app.tools.attraction_server import get_attraction_provider, get_routes_provider
+from app.tools.planner_mcp_server import (
+    CHECKPOINT_TO_STEP,
+    build_auto_filled_day_places,
+    compute_next_checkpoint,
+    pick_best_food_cafes,
+    pick_best_hotel,
+    pick_best_transport,
+    resolve_city_name,
+)
 from app.tools.transport_providers import get_flight_provider
 from app.workflows.runtime import WorkflowRuntime
 
@@ -282,9 +295,54 @@ class UpdatePlanDraftArgs(BaseModel):
     day_places: list[str] | None = Field(default=None, description="Optional list of attraction names to distribute across days")
     constraints: list[str] | None = Field(
         default=None,
-        description="Optional constraints e.g. middle_class_family, family_friendly, pure_veg, no_overnight_bus, relaxed_pace, breakfast_included",
+        description="Optional constraints e.g. middle_class_family, family_friendly, pure_veg, no_overnight_bus, relaxed_pace, breakfast_included, ac_train",
     )
+    transport_strategy: str | None = Field(default=None, description="cost_efficient, fastest, or balanced")
+    hotel_strategy: str | None = Field(default=None, description="best_rated, budget_friendly, or balanced")
+    active_checkpoint: str | None = Field(default=None, description="cities, dates, travellers, travel_budget, hotel_budget, food_budget, misc_budget, places, or review")
     step: int | None = Field(default=None, ge=0, le=5, description="Optional target wizard step 0=Cities, 1=Dates, 2=Travellers, 3=Budget&Mode, 4=Places, 5=Review")
+
+
+class SelectDiscoverCitiesArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    origin: str = Field(min_length=2, max_length=120, description="Origin city (e.g. Pune)")
+    destination: str = Field(min_length=2, max_length=120, description="Destination city (e.g. Hyderabad)")
+    auto_launch: bool = Field(default=True, description="Automatically click Launch Trip OS to enter Plan & Launch at Dates checkpoint")
+
+
+class AutoFillPlacesArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    destination: str | None = Field(default=None, max_length=120)
+    advance_to_review: bool = Field(default=True)
+
+
+class JumpToCheckpointArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    checkpoint: str = Field(description="cities, dates, travellers, travel_budget, hotel_budget, food_budget, misc_budget, places, or review")
+
+
+class PrepareOlaRideArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    drop_name: str = Field(min_length=2, max_length=200, description="Destination drop address/landmark for Ola ride")
+    pickup_name: str | None = Field(default=None, max_length=200, description="Pickup address; defaults to user's hotel or city center")
+    category: str = Field(default="economy_sedan", max_length=40, description="auto, micro, compact, economy_sedan, luxury_sedan, economy_suv, bike")
+    when: str = Field(default="now", max_length=16, description="now or later")
+
+
+class WorldKnowledgeArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    query: str = Field(min_length=2, max_length=300, description="Any outside-world, travel, weather, visa, history, news, or general question")
+
+
+class RouteInsightsArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    day: int | None = Field(default=None, ge=1, le=30)
+
+
+class FocusItineraryArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    day: int | None = Field(default=None, ge=1, le=30)
+    place_name: str | None = Field(default=None, max_length=160)
 
 
 class LaunchPlanArgs(BaseModel):
@@ -1077,11 +1135,14 @@ def _enrich_plan_draft(
     for key in (
         "origin", "destination", "departure_date", "return_date",
         "travellers", "intercity_mode", "interests", "constraints",
+        "transport_strategy", "hotel_strategy",
     ):
         val = updates.get(key)
         if val is not None and val != "":
             if isinstance(val, date):
                 draft[key] = val.isoformat()
+            elif key in ("origin", "destination"):
+                draft[key] = resolve_city_name(str(val))
             elif key == "constraints":
                 existing = list(draft.get("constraints") or [])
                 merged = list(dict.fromkeys([*existing, *[str(c).strip().lower() for c in val if str(c).strip()]]))
@@ -1101,7 +1162,7 @@ def _enrich_plan_draft(
             else:
                 draft[key] = val
 
-    # Budget allocation (preserve exact 4-way splits when supplied!)
+    # Budget allocation: preserve exact individual sub-checkpoints (4a travel, 4b hotel, 4c food, 4d misc)
     has_explicit_split = any(
         updates.get(k) is not None
         for k in ("travel_budget_inr", "hotel_budget_inr", "food_budget_inr", "misc_budget_inr")
@@ -1118,7 +1179,10 @@ def _enrich_plan_draft(
         split_sum = sum(
             int(draft.get(k, 0)) for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")
         )
-        draft["total_budget_inr"] = int(updates.get("total_budget_inr") or split_sum)
+        if updates.get("total_budget_inr"):
+            draft["total_budget_inr"] = int(updates["total_budget_inr"])
+        elif all(draft.get(k) is not None for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")):
+            draft["total_budget_inr"] = split_sum
     elif updates.get("total_budget_inr"):
         tot = int(updates["total_budget_inr"])
         draft["total_budget_inr"] = tot
@@ -1142,11 +1206,13 @@ def _enrich_plan_draft(
         except ValueError:
             pass
 
-    # Auto-pick catalog transport, family-friendly hotel, veg/family food & day-wise places
+    # Auto-pick via MCP planner server tools (respecting strategies & constraints)
     origin = draft.get("origin")
     dest = draft.get("destination")
     pax = int(draft.get("travellers") or 2)
-    mode = str(draft.get("intercity_mode") or "FLIGHT").upper()
+    explicit_mode = str(draft.get("intercity_mode")).upper() if draft.get("intercity_mode") else None
+    t_strategy = str(draft.get("transport_strategy") or "cost_efficient").lower()
+    h_strategy = str(draft.get("hotel_strategy") or "best_rated").lower()
     constraints_set = {str(c).lower() for c in (draft.get("constraints") or [])}
     is_family = bool(constraints_set & {"family_friendly", "middle_class_family", "kids"})
     no_overnight_bus = "no_overnight_bus" in constraints_set
@@ -1154,119 +1220,45 @@ def _enrich_plan_draft(
     pure_veg = "pure_veg" in constraints_set
 
     if origin and dest:
-        if mode != "DRIVE":
-            travel_opts = query_travel_modes(origin=origin, destination=dest)
-            if no_overnight_bus:
-                travel_opts = [t for t in travel_opts if str(t.get("mode_type", "")).upper() != "BUS"] or travel_opts
-            mode_opts = [t for t in travel_opts if str(t.get("mode_type", "")).upper() == mode] or travel_opts
-            t_budget = draft.get("travel_budget")
-            fitting = [t for t in mode_opts if (t["price_inr"] * pax) <= t_budget] if t_budget else mode_opts
-            if ac_train and mode == "RAIL" and fitting:
-                ac_opts = [
-                    t for t in fitting
-                    if any(k in f"{t.get('cabin_class','')} {t.get('tier','')} {t.get('provider_name','')}".upper() for k in ("AC", "3A", "2A", "1A", "CC", "EC"))
-                ]
-                if ac_opts:
-                    fitting = ac_opts
-            chosen_t = (
-                min(fitting, key=lambda x: x["price_inr"])
-                if fitting
-                else (min(mode_opts, key=lambda x: x["price_inr"]) if mode_opts else None)
+        if explicit_mode != "DRIVE":
+            chosen_t = pick_best_transport(
+                origin=origin,
+                destination=dest,
+                travellers=pax,
+                max_total_budget_inr=draft.get("travel_budget"),
+                preferred_mode=None if t_strategy == "cost_efficient" and not updates.get("intercity_mode") else explicit_mode,
+                strategy=t_strategy if t_strategy in ("cost_efficient", "fastest", "balanced") else "cost_efficient",  # type: ignore[arg-type]
+                no_overnight_bus=no_overnight_bus,
+                ac_train=ac_train,
             )
             if chosen_t:
-                draft["intercity_mode"] = str(chosen_t.get("mode_type", mode)).upper()
-                draft["selected_transport"] = {
-                    "id": chosen_t["id"],
-                    "title": f"{chosen_t['provider_name']} ({chosen_t['service_code']})",
-                    "subtitle": f"{chosen_t['tier'].upper()} • {chosen_t['cabin_class']} • {chosen_t['departure_time']} → {chosen_t['arrival_time']}",
-                    "duration": chosen_t["duration_label"],
-                    "priceInr": int(chosen_t["price_inr"]) * pax,
-                    "imageUrl": chosen_t["image_url"],
-                    "mode": draft["intercity_mode"],
-                    "providerName": chosen_t["provider_name"],
-                    "serviceCode": chosen_t["service_code"],
-                }
-            elif mode == "RAIL":
-                est_fare = 680 * pax
-                draft["selected_transport"] = {
-                    "id": f"rail-family-{origin.lower()}-{dest.lower()}",
-                    "title": f"IRCTC Superfast Express (3A AC) • {origin} → {dest}",
-                    "subtitle": "FAMILY 3A AC • Reserved Berths • Daytime/Short Route",
-                    "duration": "6h 15m",
-                    "priceInr": est_fare,
-                    "imageUrl": f"/cities/{dest.lower()}/place-1.jpg",
-                    "mode": "RAIL",
-                    "providerName": "IRCTC Railways",
-                    "serviceCode": "3A-AC",
-                }
+                draft["intercity_mode"] = chosen_t["mode"]
+                draft["selected_transport"] = chosen_t
 
-        hotels = query_hotels(city=dest)
-        h_budget = draft.get("hotel_budget")
-        h_fitting = [h for h in hotels if (h["nightly_inr"] * nights) <= h_budget] if h_budget else hotels
-        if is_family and h_fitting:
-            non_hostels = [
-                h for h in h_fitting
-                if not any(bad in h["hotel_name"].lower() for bad in ("backpacker", "hostel", "dorm"))
-            ]
-            if non_hostels:
-                h_fitting = non_hostels
-        chosen_h = (
-            max(h_fitting, key=lambda x: float(x.get("star_rating", 0)))
-            if h_fitting
-            else (min(hotels, key=lambda x: x["nightly_inr"]) if hotels else None)
+        chosen_h = pick_best_hotel(
+            city=dest,
+            nights=nights,
+            max_total_budget_inr=draft.get("hotel_budget"),
+            strategy=h_strategy if h_strategy in ("best_rated", "budget_friendly", "balanced") else "best_rated",  # type: ignore[arg-type]
+            family_friendly=is_family,
         )
         if chosen_h:
-            draft["selected_hotel"] = {
-                "id": chosen_h["id"],
-                "name": chosen_h["hotel_name"],
-                "tier": f"{chosen_h['tier'].upper()} • {chosen_h['neighbourhood']}",
-                "nightlyInr": int(chosen_h["nightly_inr"]),
-                "rating": float(chosen_h["star_rating"]),
-                "totalStayInr": int(chosen_h["nightly_inr"]) * nights,
-                "imageUrl": chosen_h["image_url"],
-            }
+            draft["selected_hotel"] = chosen_h
 
-        foods = query_food_cafes(city=dest)
-        daily_food_cap = round(int(draft.get("food_budget") or 6000) / max(1, duration_days or 3))
-        food_fitting = [
-            f for f in foods
-            if max(200, round((f["avg_cost_for_two_inr"] / 2) * pax)) <= daily_food_cap
-        ] or foods[:3]
-        if pure_veg:
-            veg_picks = [
-                f for f in food_fitting
-                if any(k in f"{f['name']} {f['category']} {f.get('signature_dish','')}".lower() for k in ("thali", "veg", "dining hall", "cafe", "tea", "street food", "coffee", "dairy", "sweet"))
-                and "meat" not in f"{f['name']} {f.get('signature_dish','')}".lower()
-            ]
-            if veg_picks:
-                food_fitting = veg_picks
-        draft["selected_food_ids"] = [str(f["id"]) for f in food_fitting[:3]]
-        draft["selected_food_items"] = [
-            {
-                "id": str(f["id"]),
-                "name": f["name"],
-                "category": f["category"],
-                "rating": f.get("rating", 4.5),
-                "daily_est_inr": max(200, round((f["avg_cost_for_two_inr"] / 2) * pax)),
-            }
-            for f in food_fitting[:3]
-        ]
+        picked_food = pick_best_food_cafes(
+            city=dest,
+            travellers=pax,
+            total_food_budget_inr=draft.get("food_budget"),
+            duration_days=max(1, duration_days or 3),
+            pure_veg=pure_veg,
+            limit=3,
+        )
+        if picked_food:
+            draft["selected_food_ids"] = [f["id"] for f in picked_food]
+            draft["selected_food_items"] = picked_food
 
         if updates.get("day_places"):
             pool = list(updates["day_places"])
-        elif not draft.get("day_places") or (
-            draft.get("day_places")
-            and all(
-                p in {f["name"] for f in foods}
-                for plist in (draft.get("day_places") or {}).values()
-                for p in (plist or [])
-            )
-        ):
-            landmarks = get_landmark_names_for_city(dest) or _CITY_TOP_LANDMARKS.get(dest.lower(), [])
-            pool = list(landmarks) + [f["name"] for f in food_fitting[:2]]
-        else:
-            pool = []
-        if pool:
             total_d = max(1, duration_days or 3)
             dp: dict[str, list[str]] = {}
             idx = 0
@@ -1279,6 +1271,8 @@ def _enrich_plan_draft(
                     idx += 1
                 dp[str(d)] = picks
             draft["day_places"] = dp
+        elif updates.get("auto_fill_places"):
+            draft["day_places"] = build_auto_filled_day_places(dest, max(1, duration_days or 3))
 
     # Determine missing required fields (never invent dates!)
     missing: list[str] = []
@@ -1292,25 +1286,36 @@ def _enrich_plan_draft(
         missing.append("return_date")
     if not draft.get("travellers"):
         missing.append("travellers")
-    if not draft.get("total_budget_inr"):
-        missing.append("total_budget_inr")
+    if not draft.get("travel_budget"):
+        missing.append("travel_budget")
+    if not draft.get("hotel_budget"):
+        missing.append("hotel_budget")
+    if not draft.get("food_budget"):
+        missing.append("food_budget")
+    if draft.get("misc_budget") is None:
+        missing.append("misc_budget")
 
+    # Ensure total_budget_inr computed if all 4 sub-budgets exist
+    if not draft.get("total_budget_inr") and all(
+        draft.get(k) is not None for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")
+    ):
+        draft["total_budget_inr"] = sum(
+            int(draft[k]) for k in ("travel_budget", "hotel_budget", "food_budget", "misc_budget")
+        )
+
+    next_cp = compute_next_checkpoint(draft)
+    draft["next_checkpoint"] = next_cp
+    draft["active_checkpoint"] = updates.get("active_checkpoint") or next_cp
     draft["missing_fields"] = missing
     draft["ready_to_launch"] = len(missing) == 0
 
-    # Auto-compute next wizard step (don't stay stuck on step 0 when cities are already set!)
-    if updates.get("step") is not None and not (int(updates["step"]) == 0 and draft.get("origin") and draft.get("destination") and "departure_date" in missing):
+    # Auto-compute wizard step from active checkpoint
+    if updates.get("active_checkpoint") in CHECKPOINT_TO_STEP:
+        draft["step"] = CHECKPOINT_TO_STEP[str(updates["active_checkpoint"])]
+    elif updates.get("step") is not None and not (int(updates["step"]) == 0 and draft.get("origin") and draft.get("destination") and "departure_date" in missing):
         draft["step"] = int(updates["step"])
-    elif "origin" in missing or "destination" in missing:
-        draft["step"] = 0
-    elif "departure_date" in missing or "return_date" in missing:
-        draft["step"] = 1
-    elif "travellers" in missing:
-        draft["step"] = 2
-    elif "total_budget_inr" in missing:
-        draft["step"] = 3
     else:
-        draft["step"] = 5
+        draft["step"] = CHECKPOINT_TO_STEP.get(next_cp, 5)
 
     draft["_rev"] = int(time.time() * 1000)
     return draft, missing
@@ -1334,6 +1339,7 @@ async def _h_update_plan_draft(
     path = f"/plan?origin={origin}&destination={dest}"
     step_labels = ["Cities", "Dates", "Travellers", "Budget & Mode", "Places", "Review"]
     step_name = step_labels[min(5, max(0, int(draft.get("step", 0))))]
+    already_launched = bool(cg_session.trip_id or draft.get("launched_trip_id"))
     return (
         {
             "plan_draft": draft,
@@ -1342,9 +1348,9 @@ async def _h_update_plan_draft(
             "active_wizard_step": step_name,
         },
         ChitraguptUIAction(
-            type="update_plan_draft",
-            path=path,
-            plan_draft=draft,
+            type="none" if already_launched else "update_plan_draft",
+            path=None if already_launched else path,
+            plan_draft=None if already_launched else draft,
         ),
         f"Updated Plan & Launch (Step: {step_name}; missing: {', '.join(missing) or 'none'})",
     )
@@ -1529,6 +1535,289 @@ async def _h_launch_plan_and_orchestrate(
         ),
         f"Orchestrated full {origin} → {dest} trip ({pax} pax, ₹{pkg_total:,} proposal ready)",
     )
+
+
+async def _h_select_discover_cities(
+    args: SelectDiscoverCitiesArgs,
+    session: AsyncSession,
+    _trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    cg_session: ChitraguptSession,
+):
+    orig = resolve_city_name(args.origin) or args.origin
+    dest = resolve_city_name(args.destination) or args.destination
+    draft, missing = _enrich_plan_draft(
+        cg_session.plan_draft_json,
+        {"origin": orig, "destination": dest},
+    )
+    cg_session.plan_draft_json = draft
+    flag_modified(cg_session, "plan_draft_json")
+    await session.flush()
+
+    return (
+        {
+            "origin": orig,
+            "destination": dest,
+            "auto_launch": args.auto_launch,
+            "next_checkpoint": draft["next_checkpoint"],
+            "missing_fields": missing,
+            "plan_draft": draft,
+            "prompt_next": "Ask the user what dates they are planning for.",
+        },
+        ChitraguptUIAction(
+            type="select_discover_cities",
+            origin=orig,
+            destination=dest,
+            auto_launch=args.auto_launch,
+            path=f"/plan?origin={orig}&destination={dest}",
+            plan_draft=draft,
+        ),
+        f"Selected {orig} → {dest} on Discover OS and launched Plan & Launch",
+    )
+
+
+async def _h_auto_fill_places(
+    args: AutoFillPlacesArgs,
+    session: AsyncSession,
+    _trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    cg_session: ChitraguptSession,
+):
+    draft = dict(cg_session.plan_draft_json or {})
+    dest = resolve_city_name(args.destination or draft.get("destination")) or "Hyderabad"
+    days = int(draft.get("duration_days") or 3)
+    dp = build_auto_filled_day_places(dest, days)
+    updates: dict[str, Any] = {
+        "destination": dest,
+        "auto_fill_places": True,
+        "active_checkpoint": "review" if args.advance_to_review else "places",
+    }
+    draft, missing = _enrich_plan_draft(draft, updates)
+    draft["day_places"] = dp
+    if args.advance_to_review:
+        draft["step"] = 5
+        draft["active_checkpoint"] = "review"
+    cg_session.plan_draft_json = draft
+    flag_modified(cg_session, "plan_draft_json")
+    await session.flush()
+
+    return (
+        {
+            "destination": dest,
+            "day_places": dp,
+            "step": draft["step"],
+            "active_checkpoint": draft["active_checkpoint"],
+            "missing_fields": missing,
+            "plan_draft": draft,
+        },
+        ChitraguptUIAction(
+            type="trigger_auto_fill_places",
+            plan_draft=draft,
+        ),
+        f"AI auto-filled best {dest} places across {days} days",
+    )
+
+
+async def _h_download_plan(
+    _args: EmptyArgs,
+    _session: AsyncSession,
+    _trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    cg_session: ChitraguptSession,
+):
+    draft = dict(cg_session.plan_draft_json or {})
+    return (
+        {"downloading": True, "route": f"{draft.get('origin', '')} -> {draft.get('destination', '')}"},
+        ChitraguptUIAction(type="download_plan", plan_draft=draft),
+        "Triggered Plan & Launch JSON download",
+    )
+
+
+async def _h_jump_to_checkpoint(
+    args: JumpToCheckpointArgs,
+    session: AsyncSession,
+    _trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    cg_session: ChitraguptSession,
+):
+    cp = args.checkpoint.strip().lower()
+    if cp not in CHECKPOINT_TO_STEP:
+        cp = "dates"
+    draft, missing = _enrich_plan_draft(cg_session.plan_draft_json, {"active_checkpoint": cp})
+    cg_session.plan_draft_json = draft
+    flag_modified(cg_session, "plan_draft_json")
+    await session.flush()
+
+    orig = draft.get("origin") or "Pune"
+    dest = draft.get("destination") or "Hyderabad"
+    return (
+        {"active_checkpoint": cp, "step": draft["step"], "missing_fields": missing, "plan_draft": draft},
+        ChitraguptUIAction(
+            type="update_plan_draft",
+            path=f"/plan?origin={orig}&destination={dest}",
+            plan_draft=draft,
+        ),
+        f"Opened checkpoint: {cp.replace('_', ' ')}",
+    )
+
+
+def _build_ola_url(pickup_name: str, drop_name: str, category: str = "economy_sedan", when: str = "now") -> str:
+    params = urlencode(
+        {
+            "utm_source": "travel_genie",
+            "pickup_name": pickup_name,
+            "drop_name": drop_name,
+            "category": category or "economy_sedan",
+            "when": when if when in ("now", "later") else "now",
+            "dsw": "yes",
+        }
+    )
+    return f"https://book.olacabs.com/?{params}"
+
+
+def _confirm_ola_ride(args: dict[str, Any], trip: Trip | None) -> tuple[str, dict[str, Any]]:
+    city_fallback = trip.destination if trip else "current location"
+    pickup = args.get("pickup_name") or f"Hotel, {city_fallback}"
+    drop = args.get("drop_name") or "selected destination"
+    cat = args.get("category") or "economy_sedan"
+    return (
+        f"Ready to book an **Ola {cat.replace('_', ' ')}** from **{pickup}** to **{drop}** right now. Please confirm to open Ola booking!",
+        {"stage": "ola_ride_confirmation", "pickup_name": pickup, "drop_name": drop, "category": cat, "when": args.get("when", "now")},
+    )
+
+
+async def _h_ask_ola_destination(
+    _args: EmptyArgs,
+    _session: AsyncSession,
+    trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    _sess: ChitraguptSession,
+):
+    path = f"/trips/{trip.id}/mobility" if trip else "/"
+    return (
+        {
+            "needs_destination": True,
+            "message": "Where would you like to go in Ola? Tell me your destination (and pickup if different), and I'll fill it right into the Ola booking card!",
+        },
+        ChitraguptUIAction(
+            type="set_ola_ride",
+            path=path,
+            ola_ride={"pickup_name": f"Hotel, {trip.destination}" if trip else "Current Location", "drop_name": "", "category": "economy_sedan", "when": "now", "focus": True},
+        ),
+        "Opened Ola card — asking for destination",
+    )
+
+
+async def _h_prepare_ola_ride(
+    args: PrepareOlaRideArgs,
+    _session: AsyncSession,
+    trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    _sess: ChitraguptSession,
+):
+    pickup = args.pickup_name or (f"Hotel, {trip.destination}" if trip else "Current Location")
+    url = _build_ola_url(pickup, args.drop_name, args.category, args.when)
+    ride = {
+        "pickup_name": pickup,
+        "drop_name": args.drop_name,
+        "category": args.category,
+        "when": args.when,
+        "booking_url": url,
+        "confirmed": True,
+        "focus": True,
+    }
+    return (
+        {
+            "pickup_name": pickup,
+            "drop_name": args.drop_name,
+            "category": args.category,
+            "when": args.when,
+            "booking_url": url,
+            "status": "ride_ready_confirmed",
+        },
+        ChitraguptUIAction(
+            type="open_ola_url",
+            path=f"/trips/{trip.id}/mobility" if trip else None,
+            ola_ride=ride,
+        ),
+        f"Confirmed Ola {args.category} ride: {pickup} → {args.drop_name}",
+    )
+
+
+async def _h_search_world_knowledge(
+    args: WorldKnowledgeArgs,
+    _session: AsyncSession,
+    trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    _sess: ChitraguptSession,
+):
+    trip_hint = f" (Active trip context: {trip.origin} to {trip.destination}, {trip.departure_date.isoformat()})" if trip else ""
+    answer, provider_used, web_ctx = await ask_unified_brain(
+        question=args.query,
+        system_instruction=(
+            "You are GENIE — CHITRAGUPT, a knowledgeable real-time Travel & World OS assistant. "
+            f"Give a concise, accurate, factual answer.{trip_hint}"
+        ),
+        use_web_search=True,
+    )
+    return (
+        {
+            "query": args.query,
+            "answer": answer,
+            "brain_provider": provider_used,
+            "web_source": web_ctx.get("source", "llm"),
+            "snippets_count": len(web_ctx.get("snippets") or []),
+        },
+        ChitraguptUIAction(type="none"),
+        f"Answered via {provider_used} + {web_ctx.get('source', 'llm')}",
+    )
+
+
+async def _h_get_route_insights(
+    args: RouteInsightsArgs,
+    session: AsyncSession,
+    trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    _sess: ChitraguptSession,
+):
+    ri = await extract_trip_route_insights(session, trip)
+    if args.day and ri.get("visits"):
+        ri["filtered_day"] = args.day
+        ri["day_visits"] = [v for v in ri["visits"] if v.get("day") == args.day]
+    return (
+        ri,
+        ChitraguptUIAction(
+            type="navigate" if trip else "none",
+            path=f"/trips/{trip.id}/routes" if trip else None,
+            day=args.day,
+        ),
+        f"Loaded route insights ({ri.get('visits_count', 0)} stops, {ri.get('total_route_distance_km', 0)} km)",
+    )
+
+
+async def _h_focus_itinerary_view(
+    args: FocusItineraryArgs,
+    _session: AsyncSession,
+    trip: Trip | None,
+    _rt: WorkflowRuntime | None,
+    _sess: ChitraguptSession,
+):
+    if args.place_name:
+        action = ChitraguptUIAction(
+            type="highlight_place",
+            path=f"/trips/{trip.id}/itinerary" if trip else None,
+            day=args.day,
+            place_id=args.place_name,
+        )
+        msg = f"Focused stop {args.place_name}"
+    else:
+        action = ChitraguptUIAction(
+            type="highlight_day",
+            path=f"/trips/{trip.id}/itinerary" if trip else None,
+            day=args.day or 1,
+        )
+        msg = f"Opened Day {args.day or 1} itinerary"
+    return ({"day": args.day, "place_name": args.place_name}, action, msg)
 
 
 async def _h_navigate(
@@ -1839,6 +2128,100 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
             blocking=False,
             handler=_h_launch_plan_and_orchestrate,
         ),
+        ToolSpec(
+            name="select_discover_cities",
+            description=(
+                "Select Origin and Destination cities visibly on Discover OS (/) and automatically click Launch Trip OS "
+                "to enter Plan & Launch at the Dates checkpoint with zero page refresh."
+            ),
+            args_model=SelectDiscoverCitiesArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_select_discover_cities,
+        ),
+        ToolSpec(
+            name="auto_fill_places",
+            description=(
+                "Trigger AI Auto-Fill Places inside Plan & Launch Step 5 to populate the best sightseeing places day-wise "
+                "across all planned days, then optionally advance to Review."
+            ),
+            args_model=AutoFillPlacesArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_auto_fill_places,
+        ),
+        ToolSpec(
+            name="download_plan",
+            description="Download the current Plan & Launch itinerary plan as a JSON file directly on the user's browser.",
+            args_model=EmptyArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_download_plan,
+        ),
+        ToolSpec(
+            name="jump_to_checkpoint",
+            description=(
+                "Jump directly to a specific Plan & Launch checkpoint so the user can edit it without losing other details: "
+                "cities, dates, travellers, travel_budget, hotel_budget, food_budget, misc_budget, places, or review."
+            ),
+            args_model=JumpToCheckpointArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_jump_to_checkpoint,
+        ),
+        ToolSpec(
+            name="ask_ola_destination",
+            description="Open the Mobility & Hotels Ola Cab card and ask the user for their destination when they say 'book ola' without naming a drop location.",
+            args_model=EmptyArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_ask_ola_destination,
+        ),
+        ToolSpec(
+            name="prepare_ola_ride",
+            description=(
+                "Set pickup/drop/category in the Ola Cab card and request explicit HITL approval BEFORE confirming/opening the Ola ride. "
+                "Always requires user confirmation click."
+            ),
+            args_model=PrepareOlaRideArgs,
+            requires_trip=False,
+            requires_confirmation=True,
+            blocking=True,
+            handler=_h_prepare_ola_ride,
+            confirmation_builder=_confirm_ola_ride,
+        ),
+        ToolSpec(
+            name="search_world_knowledge",
+            description="Answer any real-time outside-world question (weather, visas, festivals, news, history, trivia, travel advice) via live SerpApi + Gemini/Groq/Ollama.",
+            args_model=WorldKnowledgeArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_search_world_knowledge,
+        ),
+        ToolSpec(
+            name="get_route_insights",
+            description="Retrieve complete live route insights, leg-by-leg distances, driving times, and schedule summary for the active trip and open Route Planner & Insights.",
+            args_model=RouteInsightsArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_get_route_insights,
+        ),
+        ToolSpec(
+            name="focus_itinerary_view",
+            description="Switch the live Day-by-Day Itinerary page to a specific day (1..N) or highlight a specific attraction stop on the map & detail card.",
+            args_model=FocusItineraryArgs,
+            requires_trip=False,
+            requires_confirmation=False,
+            blocking=False,
+            handler=_h_focus_itinerary_view,
+        ),
     ]
 }
 
@@ -1977,7 +2360,28 @@ async def execute_chitragupt_tool(
             confirmation_prompt=prompt,
             confirmation_summary=summary,
             confirmation_token=raw_token,
-            ui_action=ChitraguptUIAction(type="open_confirmation"),
+            ui_action=(
+                ChitraguptUIAction(
+                    type="set_ola_ride",
+                    path=f"/trips/{trip.id}/mobility" if trip else None,
+                    ola_ride={
+                        "pickup_name": raw_arguments.get("pickup_name") or (f"Hotel, {trip.destination}" if trip else "Current Location"),
+                        "drop_name": raw_arguments.get("drop_name") or "",
+                        "category": raw_arguments.get("category") or "economy_sedan",
+                        "when": raw_arguments.get("when") or "now",
+                        "booking_url": _build_ola_url(
+                            raw_arguments.get("pickup_name") or (f"Hotel, {trip.destination}" if trip else "Current Location"),
+                            raw_arguments.get("drop_name") or "",
+                            raw_arguments.get("category") or "economy_sedan",
+                            raw_arguments.get("when") or "now",
+                        ),
+                        "confirmed": False,
+                        "focus": True,
+                    },
+                )
+                if tool_name == "prepare_ola_ride"
+                else ChitraguptUIAction(type="open_confirmation")
+            ),
             result={"message": prompt, "requires_user_click": True},
         )
 

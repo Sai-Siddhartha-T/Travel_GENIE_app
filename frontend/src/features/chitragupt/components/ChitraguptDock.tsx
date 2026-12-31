@@ -100,6 +100,7 @@ export function ChitraguptDock() {
     toolActivity,
     pendingConfirmation,
     lastEmotion,
+    thinkingInfo,
     recalledMemoriesCount,
     lastEngine,
     activeTripId,
@@ -235,9 +236,17 @@ export function ChitraguptDock() {
             </div>
           )}
 
-          {/* Emotion & Semantic Memory Strip */}
-          {((lastEmotion && lastEmotion.label !== "neutral") || recalledMemoriesCount > 0) && (
+          {/* Reasoning Mode, Emotion & Semantic Memory Strip */}
+          {(thinkingInfo || (lastEmotion && lastEmotion.label !== "neutral") || recalledMemoriesCount > 0) && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-white/40 bg-white/10 px-4 py-1.5">
+              {thinkingInfo && (
+                <span
+                  title={`Mode: ${thinkingInfo.thinking_level} (${thinkingInfo.task_type.replace(/_/g, " ")})`}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-900/35 bg-white/30 px-2 py-0.5 text-[10px] font-bold text-slate-950"
+                >
+                  {thinkingInfo.ui_label}
+                </span>
+              )}
               {lastEmotion && lastEmotion.label !== "neutral" && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-white/55 bg-white/20 px-2 py-0.5 text-[10px] font-bold text-slate-950">
                   tone: {lastEmotion.label}

@@ -32,6 +32,8 @@ class ChitraguptSessionCreateResponse(BaseModel):
     tools_count: int
     live_supported: bool
     degraded_reason: str | None = None
+    thinking_level: str = "low"
+    task_type: str = "live_voice_session"
     trip_id: UUID | None = None
     conversation_id: UUID | None = None
 
@@ -57,6 +59,11 @@ class ChitraguptUIAction(BaseModel):
         "highlight_place",
         "bind_trip",
         "update_plan_draft",
+        "select_discover_cities",
+        "trigger_auto_fill_places",
+        "download_plan",
+        "set_ola_ride",
+        "open_ola_url",
     ] = "none"
     path: str | None = None
     query_keys: list[str] = Field(default_factory=list)
@@ -64,7 +71,11 @@ class ChitraguptUIAction(BaseModel):
     trip_access_token: str | None = None
     day: int | None = None
     place_id: str | None = None
+    origin: str | None = None
+    destination: str | None = None
+    auto_launch: bool = True
     plan_draft: dict[str, Any] | None = None
+    ola_ride: dict[str, Any] | None = None
 
 
 class ChitraguptToolExecuteResponse(BaseModel):
@@ -142,7 +153,9 @@ class ChitraguptCommandResponse(BaseModel):
     session_access_token: str
     reply: str
     engine: Literal["gemini_agentic", "fallback_planner"]
+    brain_provider: str | None = None
     emotion: dict[str, Any]
+    thinking: dict[str, Any] | None = None
     recalled_memories_count: int
     saved_memory_keys: list[str] = Field(default_factory=list)
     executed_tools: list[ChitraguptExecutedToolItem] = Field(default_factory=list)

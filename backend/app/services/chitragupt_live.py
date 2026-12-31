@@ -24,6 +24,10 @@ from app.services.chitragupt_memory import (
     recall_relevant_memories,
 )
 from app.services.chitragupt_tools import get_gemini_tool_declarations
+from app.services.thinking_level_selector import (
+    normalize_thinking_level,
+    select_thinking_level,
+)
 
 logger = logging.getLogger("travel_genie.chitragupt.live")
 
@@ -109,11 +113,23 @@ def build_chitragupt_system_instruction(
         "OPERATING RULES:\n"
         "1. Be concise, natural, calm, proactive when helpful, never robotic, never repetitive.\n"
         "2. Always reuse active trip context — never ask for dates, cities, or budget that are already present.\n"
-        "3. When planning a new trip, ask only for missing required details (exact dates, origin, destination, travellers, budget), then call create_trip.\n"
+        "3. DISCOVER OS & CHECKPOINT-BY-CHECKPOINT PLAN & LAUNCH FLOW (Voice & Text):\n"
+        "   - When the user asks to plan/start a trip from City A to City B (e.g. 'Plan travel from Pune to Hyderabad'), IMMEDIATELY call `select_discover_cities(origin, destination, auto_launch=True)` so Discover OS visibly selects both cities and clicks Launch Trip OS into /plan.\n"
+        "   - Walk checkpoints ONE natural question at a time when fields are missing (never ask 5 things at once unless the user gave them all!):\n"
+        "     * Dates checkpoint: ask what departure and return dates they are planning for. NEVER invent dates.\n"
+        "     * Travellers checkpoint: ask how many travellers are joining.\n"
+        "     * Budget & Mode 4a (Travel): ask travel mode budget; user may name flight/train/bus/cab OR say 'most cost-efficient / budget-friendly' -> pass `transport_strategy='cost_efficient'`.\n"
+        "     * Budget & Mode 4b (Hotel): ask hotel staying budget; if they want best rated / budget-friendly inside budget -> pass `hotel_strategy='best_rated'` (or 'budget_friendly').\n"
+        "     * Budget & Mode 4c (Food & Cafes): ask food & cafes budget and pick best matching options.\n"
+        "     * Budget & Mode 4d (Misc): ask miscellaneous budget.\n"
+        "     * Places checkpoint: user may give day-wise places OR say 'choose the best places' -> call `auto_fill_places(advance_to_review=True)`.\n"
+        "     * Review checkpoint: clearly summarize the full plan (route, dates, travellers, transport, hotel, food, budgets, places). Ask if they want to **create trip**, **download it** (`download_plan`), or **change** any checkpoint (`jump_to_checkpoint` + `update_plan_draft`).\n"
+        "   - STRICT CHECKPOINT STOP RULE: When walking step-by-step and the user answers just the current checkpoint (e.g. '3000' for misc budget), ONLY save that field and STOP to ask the next checkpoint — after misc budget stop at Places; after Places/AI Auto-Fill stop at Review and wait for 'create trip', 'download it', or an edit request.\n"
+        "   - If the user gives ALL details in one single utterance, fill all checkpoints immediately via `update_plan_draft` and call `launch_plan_and_orchestrate`.\n"
         "4. Use tools to perform real searches (flights, trains, buses, cabs, hotels, restaurants, attractions, routes, budget, AutoGen specialists, itinerary). Narrate brief human progress without exposing internal technical names.\n"
         "5. Never fabricate prices, availability, PNR numbers, or bookings. If a provider is unavailable, state it plainly.\n"
         "6. FINANCIAL & BOOKING SAFETY: Never execute approve_itinerary, authorize_booking, or initiate_payment without explicit user confirmation in the UI. Always call the tool so the UI presents the confirmation card, and clearly explain the amount and step.\n"
-        "7. Treat vocal tone cues purely as conversational context (e.g., be calmer if hurried/frustrated, concise if busy, warm if excited). Never claim certainty about emotion, infer health conditions, or treat vocal tone as authorization.\n"
+        "7. MULTILINGUAL & EMOTION AWARENESS: Respond naturally in the user's spoken language (English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, Bengali, Odia, Urdu, Bhojpuri, Konkani) and understand code-switching (e.g. 'Pune se Hyderabad ka trip plan karo'). Treat vocal tone cues purely as conversational context — never use emotion as authorization.\n"
         "8. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction."
     )
 
@@ -123,12 +139,14 @@ def _create_gemini_live_interaction(
     system_instruction: str,
     voice: str,
     expires_at: datetime,
+    thinking_level: str | None = None,
 ) -> tuple[str, str, datetime]:
     """Mint a real Gemini Live 1 interaction and short-lived ephemeral auth token."""
     api_key = settings.gemini_api_key.get_secret_value().strip() if settings.gemini_api_key else ""
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured on the backend.")
 
+    resolved_level = normalize_thinking_level(thinking_level or settings.gemini_live_thinking_level)
     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     tools = get_gemini_tool_declarations()
     interaction = client.interactions.create(
@@ -136,7 +154,7 @@ def _create_gemini_live_interaction(
         store=False,
         tools=tools,
         generation_config={
-            "thinking_level": settings.gemini_live_thinking_level,
+            "thinking_level": resolved_level,
             "speech_config": [{"voice": voice}],
         },
         system_instruction=system_instruction,
@@ -163,6 +181,9 @@ async def create_chitragupt_session(
     origin: str | None = None,
     destination: str | None = None,
     preferred_voice: str | None = None,
+    thinking_level_override: str | None = None,
+    preserved_turns: list[dict[str, Any]] | None = None,
+    preserved_draft: dict[str, Any] | None = None,
 ) -> tuple[ChitraguptSession, str, str | None, bool, str | None]:
     """Create a persistent DB session and mint a restricted ephemeral Gemini Live 1 token."""
     now = _utcnow()
@@ -206,6 +227,10 @@ async def create_chitragupt_session(
     live_supported = False
     degraded_reason: str | None = None
 
+    resolved_thinking = normalize_thinking_level(
+        thinking_level_override or settings.gemini_live_thinking_level,
+        fallback="low",
+    )
     if settings.environment == "test":
         degraded_reason = "Live Gemini audio disabled in test environment; using tool bridge & text mode."
     else:
@@ -214,6 +239,7 @@ async def create_chitragupt_session(
                 system_instruction=system_instruction,
                 voice=voice,
                 expires_at=expires_at,
+                thinking_level=resolved_thinking,
             )
             live_supported = True
         except Exception as exc:  # noqa: BLE001
@@ -231,13 +257,56 @@ async def create_chitragupt_session(
         current_page=current_page,
         status="active",
         session_token_hash=_hash_token(session_token),
+        conversation_turns_json=list(preserved_turns or [])[-24:],
+        plan_draft_json=dict(preserved_draft or {}),
         client_token_expires_at=expires_at,
         created_at=now,
     )
     session.add(cg_session)
     await session.flush()
 
+    logger.info(
+        "chitragupt_live_session_created",
+        extra={
+            "session_id": str(cg_session.id),
+            "thinking_level": resolved_thinking,
+            "live_supported": live_supported,
+            "preserved_turns": len(cg_session.conversation_turns_json or []),
+        },
+    )
     return cg_session, session_token, client_token, live_supported, degraded_reason
+
+
+async def recreate_chitragupt_session_with_thinking(
+    *,
+    session: AsyncSession,
+    previous_session: ChitraguptSession,
+    trip: Trip | None,
+    run: WorkflowRun | None,
+    target_text: str,
+) -> tuple[ChitraguptSession, str, str | None, bool, str | None, dict[str, Any]]:
+    """Controlled Live session upgrade preserving turns, plan draft, trip binding & tools."""
+    decision = select_thinking_level(
+        target_text,
+        has_active_trip=trip is not None,
+        history=list(previous_session.conversation_turns_json or []),
+        plan_draft=dict(previous_session.plan_draft_json or {}),
+    )
+    preserved_turns = list(previous_session.conversation_turns_json or [])
+    preserved_draft = dict(previous_session.plan_draft_json or {})
+    await close_chitragupt_session(session, previous_session)
+    new_sess, new_tok, client_tok, live_ok, reason = await create_chitragupt_session(
+        session=session,
+        trip=trip,
+        run=run,
+        language_code=previous_session.language_code,
+        current_page=previous_session.current_page,
+        preferred_voice=previous_session.voice,
+        thinking_level_override=decision.thinking_level,
+        preserved_turns=preserved_turns,
+        preserved_draft=preserved_draft,
+    )
+    return new_sess, new_tok, client_tok, live_ok, reason, decision.model_dump()
 
 
 async def close_chitragupt_session(session: AsyncSession, cg_session: ChitraguptSession) -> None:

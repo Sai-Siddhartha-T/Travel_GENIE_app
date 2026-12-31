@@ -173,12 +173,47 @@ _RAW_LANDMARKS: dict[str, list[tuple[str, str, float, float, float, int]]] = {
         ("Clock Tower & Sardar Market", "culture", 26.2951, 73.0239, 4.5, 60),
         ("Rao Jodha Desert Rock Park", "nature", 26.3007, 73.0156, 4.6, 75),
     ],
+    "manali": [
+        ("Hadimba Devi Temple", "temple", 32.2484, 77.1806, 4.7, 60),
+        ("Solang Valley", "nature", 32.3164, 77.1574, 4.6, 120),
+        ("Mall Road Manali", "culture", 32.2432, 77.1892, 4.5, 75),
+        ("Jogini Waterfall", "nature", 32.2610, 77.1945, 4.6, 90),
+        ("Vashisht Hot Springs", "culture", 32.2647, 77.1886, 4.4, 60),
+        ("Old Manali Village", "culture", 32.2533, 77.1820, 4.5, 75),
+    ],
+    "pondicherry": [
+        ("Promenade Rock Beach", "beach", 11.9338, 79.8355, 4.7, 75),
+        ("Auroville Matrimandir", "culture", 12.0070, 79.8106, 4.6, 120),
+        ("White Town French Quarter", "heritage", 11.9344, 79.8342, 4.7, 90),
+        ("Sri Aurobindo Ashram", "culture", 11.9371, 79.8345, 4.6, 60),
+        ("Paradise Beach", "beach", 11.8744, 79.8211, 4.5, 90),
+        ("Basilica of the Sacred Heart", "heritage", 11.9261, 79.8295, 4.6, 45),
+    ],
+    "srinagar": [
+        ("Dal Lake Shikara Ride", "lake", 34.0911, 74.8439, 4.8, 120),
+        ("Mughal Gardens Nishat Bagh", "garden", 34.1243, 74.8808, 4.7, 90),
+        ("Shalimar Bagh", "garden", 34.1494, 74.8726, 4.6, 75),
+        ("Shankaracharya Temple", "temple", 34.0790, 74.8427, 4.7, 60),
+        ("Hazratbal Shrine", "culture", 34.1297, 74.8424, 4.7, 60),
+        ("Pari Mahal", "heritage", 34.0815, 74.8758, 4.6, 60),
+    ],
+}
+
+
+_LANDMARK_ALIASES: dict[str, str] = {
+    "mysore": "mysuru",
+    "bangalore": "bengaluru",
+    "bombay": "mumbai",
+    "calcutta": "kolkata",
+    "madras": "chennai",
+    "puducherry": "pondicherry",
 }
 
 
 def get_curated_landmarks_for_city(city_name: str) -> list[dict[str, Any]]:
-    """Return validated attraction dicts with real coordinates for one of the 20 Indian cities."""
-    key = (city_name or "").strip().lower()
+    """Return validated attraction dicts with real coordinates for all supported Indian cities."""
+    raw_key = (city_name or "").strip().lower()
+    key = _LANDMARK_ALIASES.get(raw_key, raw_key)
     rows = _RAW_LANDMARKS.get(key, [])
     items: list[dict[str, Any]] = []
     for idx, (name, cat, lat, lng, rating, mins) in enumerate(rows, start=1):
@@ -200,4 +235,6 @@ def get_curated_landmarks_for_city(city_name: str) -> list[dict[str, Any]]:
 
 
 def get_landmark_names_for_city(city_name: str) -> list[str]:
-    return [row[0] for row in _RAW_LANDMARKS.get((city_name or "").strip().lower(), [])]
+    raw_key = (city_name or "").strip().lower()
+    key = _LANDMARK_ALIASES.get(raw_key, raw_key)
+    return [row[0] for row in _RAW_LANDMARKS.get(key, [])]

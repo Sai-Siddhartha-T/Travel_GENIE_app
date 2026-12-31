@@ -26,3 +26,6 @@ class TripWorkflowState(TypedDict, total=False):
     feedback: list[str]
     error: dict | None
     last_decision: dict | None
+    thinking_level: str | None
+    task_complexity: float | None
+    task_type: str | None

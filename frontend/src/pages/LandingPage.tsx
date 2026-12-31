@@ -4,6 +4,7 @@ import { ArrowLeftRight, ArrowRight, Compass, Layers, MapPin, Search } from "luc
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "../components/ui/Button";
+import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES, TRAVEL_CATEGORIES, getCityFamousPlaces } from "../features/destinations/data/cities";
 import { getCitySceneConfig, loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -14,6 +15,7 @@ import { useI18n } from "../i18n/translations";
 export function LandingPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { discoverCitySelection } = useChitragupt();
   const {
     origin,
     destination,
@@ -40,6 +42,31 @@ export function LandingPage() {
       if (matchDest) selectDestination(matchDest.id);
     }
   }, [searchParams, selectOrigin, selectDestination]);
+
+  useEffect(() => {
+    if (!discoverCitySelection) return;
+    const aliasMap: Record<string, string> = {
+      mysuru: "mysore",
+      bengaluru: "bengaluru",
+      bangalore: "bengaluru",
+      puducherry: "pondicherry",
+    };
+    const findCity = (raw: string) => {
+      const q = raw.toLowerCase();
+      const alt = aliasMap[q] ?? q;
+      return CITIES.find(
+        (c) =>
+          c.name.toLowerCase() === q ||
+          c.id.toLowerCase() === q ||
+          c.name.toLowerCase() === alt ||
+          c.id.toLowerCase() === alt
+      );
+    };
+    const matchOrigin = findCity(discoverCitySelection.origin);
+    const matchDest = findCity(discoverCitySelection.destination);
+    if (matchOrigin) selectOrigin(matchOrigin.id);
+    if (matchDest) selectDestination(matchDest.id);
+  }, [discoverCitySelection, selectOrigin, selectDestination]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -280,9 +307,13 @@ export function LandingPage() {
                 size="lg"
                 onClick={handlePlanTrip}
                 disabled={!destinationId}
-                className="w-full md:w-auto"
+                className={`w-full md:w-auto ${
+                  discoverCitySelection?.launching
+                    ? "ring-4 ring-emerald-400/80 scale-105 transition-transform"
+                    : ""
+                }`}
               >
-                {t.launchTripOs}
+                {discoverCitySelection?.launching ? "Launching..." : t.launchTripOs}
               </Button>
             </div>
           </div>

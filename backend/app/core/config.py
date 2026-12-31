@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     gemini_live_model: str = "gemini-live-1"
     gemini_live_voice: str = "Fola"
     gemini_live_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
+    chitragupt_auto_thinking: bool = True
+    chitragupt_default_thinking_level: Literal["minimal", "low", "medium", "high"] = "medium"
     gemini_live_session_ttl_seconds: int = Field(default=600, ge=60, le=3600)
     gemini_live_max_concurrent_sessions: int = Field(default=20, ge=1, le=200)
     chitragupt_guest_session_secret: SecretStr | None = None

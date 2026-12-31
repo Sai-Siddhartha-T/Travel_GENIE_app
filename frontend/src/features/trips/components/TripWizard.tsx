@@ -77,6 +77,8 @@ interface TripWizardProps {
   initialOrigin: string;
   initialDestination: string;
   externalDraft?: ChitraguptPlanDraft | null;
+  autoFillNonce?: number;
+  downloadNonce?: number;
   isSubmitting: boolean;
   submitError: string | null;
   onSubmit: (payload: TripCreateRequest) => void;
@@ -87,6 +89,8 @@ export function TripWizard({
   initialOrigin,
   initialDestination,
   externalDraft,
+  autoFillNonce = 0,
+  downloadNonce = 0,
   isSubmitting,
   submitError,
   onSubmit,
@@ -601,6 +605,13 @@ export function TripWizard({
     setDayPlaces(next);
   };
 
+  useEffect(() => {
+    if (autoFillNonce > 0) {
+      handleAiAutoFillPlaces();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFillNonce]);
+
   const handleDownloadPlan = () => {
     const payload = {
       origin,
@@ -629,6 +640,13 @@ export function TripWizard({
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  useEffect(() => {
+    if (downloadNonce > 0) {
+      handleDownloadPlan();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [downloadNonce]);
 
   const handleSubmit = () => {
     if (!validateStep(step) || isSubmitting) return;
@@ -848,7 +866,13 @@ export function TripWizard({
             </div>
 
             {/* CARD 1: Travel Mode Budget + Dropdown + Selectable Transport Cards */}
-            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+            <div
+              className={`space-y-4 rounded-2xl border p-5 transition-all ${
+                externalDraft?.active_checkpoint === "travel_budget"
+                  ? "border-emerald-700 bg-emerald-950/5 ring-2 ring-emerald-600/50"
+                  : "border-border bg-surface-muted/50"
+              }`}
+            >
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
                 <div className="flex flex-col gap-1.5 sm:w-56">
                   <label htmlFor="wizard-travel-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
@@ -949,7 +973,13 @@ export function TripWizard({
             </div>
 
             {/* CARD 2: Staying Hotel Budget + Selectable Hotel Cards with Images */}
-            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+            <div
+              className={`space-y-4 rounded-2xl border p-5 transition-all ${
+                externalDraft?.active_checkpoint === "hotel_budget"
+                  ? "border-emerald-700 bg-emerald-950/5 ring-2 ring-emerald-600/50"
+                  : "border-border bg-surface-muted/50"
+              }`}
+            >
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
                 <div className="flex flex-col gap-1.5 sm:w-56">
                   <label htmlFor="wizard-hotel-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
@@ -1031,7 +1061,13 @@ export function TripWizard({
             </div>
 
             {/* CARD 3: Food & Cafes Budget + Selectable Food & Cafe Cards (Images + Ratings + Per-Day Pricing) */}
-            <div className="space-y-4 rounded-2xl border border-border bg-surface-muted/50 p-5">
+            <div
+              className={`space-y-4 rounded-2xl border p-5 transition-all ${
+                externalDraft?.active_checkpoint === "food_budget"
+                  ? "border-emerald-700 bg-emerald-950/5 ring-2 ring-emerald-600/50"
+                  : "border-border bg-surface-muted/50"
+              }`}
+            >
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
                 <div className="flex flex-col gap-1.5 sm:w-56">
                   <label htmlFor="wizard-food-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
@@ -1125,7 +1161,13 @@ export function TripWizard({
             </div>
 
             {/* CARD 4: Miscellaneous Budget */}
-            <div className="space-y-3 rounded-2xl border border-border bg-surface-muted/50 p-5">
+            <div
+              className={`space-y-3 rounded-2xl border p-5 transition-all ${
+                externalDraft?.active_checkpoint === "misc_budget"
+                  ? "border-emerald-700 bg-emerald-950/5 ring-2 ring-emerald-600/50"
+                  : "border-border bg-surface-muted/50"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-col gap-1.5 sm:w-56">
                   <label htmlFor="wizard-misc-budget" className="text-xs font-semibold uppercase tracking-wider text-ink-muted">

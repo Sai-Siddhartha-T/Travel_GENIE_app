@@ -31,6 +31,7 @@ import type {
   ChitraguptPlanDraft,
   ChitraguptSessionResponse,
   ChitraguptState,
+  ChitraguptThinkingInfo,
   ChitraguptToolActivity,
   ChitraguptTranscriptItem,
   ChitraguptUIAction,
@@ -68,7 +69,11 @@ interface ChitraguptContextValue {
   toolActivity: ChitraguptToolActivity[];
   pendingConfirmation: ChitraguptPendingConfirmation | null;
   planDraft: ChitraguptPlanDraft | null;
+  discoverCitySelection: { origin: string; destination: string; launching: boolean; rev: number } | null;
+  autoFillPlacesNonce: number;
+  downloadPlanNonce: number;
   lastEmotion: ChitraguptEmotionInfo | null;
+  thinkingInfo: ChitraguptThinkingInfo | null;
   recalledMemoriesCount: number;
   lastEngine: string | null;
   activeTripId: string | null;
@@ -111,7 +116,16 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   const [pendingConfirmation, setPendingConfirmation] =
     useState<ChitraguptPendingConfirmation | null>(null);
   const [planDraft, setPlanDraft] = useState<ChitraguptPlanDraft | null>(null);
+  const [discoverCitySelection, setDiscoverCitySelection] = useState<{
+    origin: string;
+    destination: string;
+    launching: boolean;
+    rev: number;
+  } | null>(null);
+  const [autoFillPlacesNonce, setAutoFillPlacesNonce] = useState(0);
+  const [downloadPlanNonce, setDownloadPlanNonce] = useState(0);
   const [lastEmotion, setLastEmotion] = useState<ChitraguptEmotionInfo | null>(null);
+  const [thinkingInfo, setThinkingInfo] = useState<ChitraguptThinkingInfo | null>(null);
   const [recalledMemoriesCount, setRecalledMemoriesCount] = useState<number>(0);
   const [lastEngine, setLastEngine] = useState<string | null>(null);
 
@@ -160,7 +174,34 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   const applyUIAction = useCallback(
     (action?: ChitraguptUIAction | null) => {
       if (!action || action.type === "none") return;
-      if (action.type === "update_plan_draft" && action.plan_draft) {
+      if (action.type === "select_discover_cities" && action.origin && action.destination) {
+        if (action.plan_draft) {
+          setPlanDraft(action.plan_draft);
+          persistPlanDraftSelections(action.plan_draft);
+        }
+        const orig = action.origin;
+        const dest = action.destination;
+        const rev = Date.now();
+        setDiscoverCitySelection({ origin: orig, destination: dest, launching: action.auto_launch !== false, rev });
+        navigate(`/?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
+        if (action.auto_launch !== false) {
+          window.setTimeout(() => {
+            setDiscoverCitySelection((prev) => (prev?.rev === rev ? { ...prev, launching: false } : prev));
+            navigate(`/plan?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
+          }, 600);
+        }
+      } else if (action.type === "trigger_auto_fill_places") {
+        if (action.plan_draft) {
+          setPlanDraft(action.plan_draft);
+          persistPlanDraftSelections(action.plan_draft);
+        }
+        setAutoFillPlacesNonce((n) => n + 1);
+      } else if (action.type === "download_plan") {
+        if (action.plan_draft) {
+          setPlanDraft(action.plan_draft);
+        }
+        setDownloadPlanNonce((n) => n + 1);
+      } else if (action.type === "update_plan_draft" && action.plan_draft) {
         setPlanDraft(action.plan_draft);
         persistPlanDraftSelections(action.plan_draft);
         if (action.path) {
@@ -399,6 +440,13 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           });
           setState("listening");
         }
+      } else if (evType === "interaction_status" || evType === "interaction.status") {
+        const statusVal = String((event as { status?: string; interaction_status?: string }).status ?? (event as { interaction_status?: string }).interaction_status ?? "").toUpperCase();
+        if (statusVal === "IN_PROGRESS") {
+          setState((prev) => (prev === "speaking" || prev === "waiting_confirmation" ? prev : "executing_task"));
+        } else if (statusVal === "IDLE") {
+          setState((prev) => (prev === "executing_task" || prev === "processing" ? "listening" : prev));
+        }
       } else if (evType === "interaction.requires_reconnection") {
         setState("reconnecting");
       } else if (evType === "error") {
@@ -570,8 +618,17 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         let res;
         try {
           res = await streamChitraguptCommand(cmdPayload, tok, {
-            onStage: () => {
+            onStage: (st) => {
               setState("executing_task");
+              const sObj = st as unknown as Partial<ChitraguptThinkingInfo>;
+              if (sObj.thinking_level && sObj.ui_label) {
+                setThinkingInfo({
+                  thinking_level: sObj.thinking_level,
+                  task_type: sObj.task_type ?? "general",
+                  ui_label: sObj.ui_label,
+                  status: "processing",
+                });
+              }
             },
             onTool: (t) => {
               streamedTools = true;
@@ -607,6 +664,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           sessionToken: res.session_access_token,
         };
         setLastEmotion(res.emotion);
+        if (res.thinking) setThinkingInfo(res.thinking);
         setRecalledMemoriesCount(res.recalled_memories_count);
         setLastEngine(res.engine);
         if (res.plan_draft && Object.keys(res.plan_draft).length > 0) {
@@ -751,7 +809,11 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         toolActivity,
         pendingConfirmation,
         planDraft,
+        discoverCitySelection,
+        autoFillPlacesNonce,
+        downloadPlanNonce,
         lastEmotion,
+        thinkingInfo,
         recalledMemoriesCount,
         lastEngine,
         activeTripId,

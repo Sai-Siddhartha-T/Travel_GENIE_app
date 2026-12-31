@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError
+from app.core.config import settings
 from app.db.engine import async_session_factory
 from app.db.models.chitragupt import ChitraguptSession, ChitraguptToolAuditLog
 from app.db.models.conversation import ConversationMessage
@@ -32,8 +33,18 @@ from app.schemas.chitragupt import (
 )
 from app.schemas.conversation import ConversationMessageCreateRequest
 from app.services.chitragupt_command import execute_chitragupt_command
-from app.services.chitragupt_live import close_chitragupt_session, create_chitragupt_session
+from app.services.chitragupt_live import (
+    close_chitragupt_session,
+    create_chitragupt_session,
+    recreate_chitragupt_session_with_thinking,
+)
+from app.services.thinking_level_selector import normalize_thinking_level, select_thinking_level
+from app.tools.planner_mcp_server import list_mcp_planner_tools
+from app.services.chitragupt_brain import (
+    get_brain_readiness,
+)
 from app.services.chitragupt_memory import (
+    compute_user_habit_profile,
     delete_user_memory,
     get_behavior_summary,
     get_past_bookings_context,
@@ -125,9 +136,54 @@ async def start_chitragupt_session(
             tools_count=len(TOOL_REGISTRY),
             live_supported=live_supported,
             degraded_reason=degraded_reason,
+            thinking_level=normalize_thinking_level(settings.gemini_live_thinking_level if hasattr(settings, "gemini_live_thinking_level") else "low", fallback="low"),
+            task_type="live_voice_session",
             trip_id=cg_session.trip_id,
             conversation_id=cg_session.conversation_id,
         )
+
+
+@chitragupt_router.post("/sessions/{session_id}/thinking-level")
+async def upgrade_session_thinking_level(
+    session_id: UUID,
+    payload: dict,
+    request: Request,
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    """Controlled Live session upgrade preserving turns, plan draft, and trip context."""
+    text = str(payload.get("text") or "").strip()
+    async with session.begin():
+        prev = await session.get(ChitraguptSession, session_id)
+        if prev is None:
+            raise AppError("session_not_found", "Chitragupt session not found", 404)
+        _require_cg_session_access(request, prev)
+        trip: Trip | None = None
+        run: WorkflowRun | None = None
+        if prev.trip_id is not None:
+            trip = await session.get(Trip, prev.trip_id)
+            if trip is not None:
+                _require_trip_access(request, trip)
+                run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
+        new_sess, new_tok, client_tok, live_ok, reason, decision = (
+            await recreate_chitragupt_session_with_thinking(
+                session=session,
+                previous_session=prev,
+                trip=trip,
+                run=run,
+                target_text=text,
+            )
+        )
+        return {
+            "session_id": str(new_sess.id),
+            "session_access_token": new_tok,
+            "interaction_id": new_sess.interaction_id,
+            "client_token": client_tok,
+            "live_supported": live_ok,
+            "degraded_reason": reason,
+            "thinking": decision,
+            "preserved_turns_count": len(new_sess.conversation_turns_json or []),
+            "plan_draft": dict(new_sess.plan_draft_json or {}),
+        }
 
 
 @chitragupt_router.post("/sessions/{session_id}/close")
@@ -408,7 +464,15 @@ async def stream_chitragupt_command(
         def _fmt(event_name: str, data: dict) -> str:
             return f"event: {event_name}\ndata: {json.dumps(data, default=str)}\n\n"
 
-        yield _fmt("stage", {"stage": "parsing", "label": "Understanding request & family constraints..."})
+        preview_decision = select_thinking_level(payload.text, has_active_trip=payload.trip_id is not None)
+        yield _fmt(
+            "stage",
+            {
+                "stage": "parsing",
+                "label": "Understanding request & family constraints...",
+                **preview_decision.to_public_metadata(status="processing"),
+            },
+        )
         async with session.begin():
             trip: Trip | None = None
             run: WorkflowRun | None = None
@@ -493,6 +557,26 @@ async def stream_chitragupt_command(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@chitragupt_router.get("/brain/status")
+async def get_chitragupt_brain_status(
+    session: AsyncSession = Depends(_get_session),
+) -> dict:
+    """Return configured LLM adapters (Gemini/Groq/Ollama), live web search readiness, and learned habit profile."""
+    habits = await compute_user_habit_profile(session)
+    return {
+        **get_brain_readiness(),
+        "learned_habits": habits,
+        "tools_count": len(TOOL_REGISTRY),
+    }
+
+
+@chitragupt_router.get("/mcp/planner-tools")
+async def get_mcp_planner_manifest() -> dict:
+    """Expose the MCP planner tool server manifest used by Chitragupt & AI agents."""
+    tools = list_mcp_planner_tools()
+    return {"server": "travel-genie-planner-mcp", "count": len(tools), "tools": tools}
 
 
 @chitragupt_router.get("/memory")

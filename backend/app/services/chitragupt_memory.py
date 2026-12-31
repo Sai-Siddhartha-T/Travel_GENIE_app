@@ -380,3 +380,99 @@ async def get_behavior_summary(
         "emotion_distribution": emotion_counts,
         "frequent_tools": sorted(tool_counts.items(), key=lambda x: x[1], reverse=True)[:5],
     }
+
+
+async def record_intent_signal(
+    session: AsyncSession,
+    *,
+    intent: str,
+    text_preview: str,
+    emotion_label: str | None = None,
+    urgency_level: str | None = None,
+    session_id: UUID | None = None,
+    trip_id: UUID | None = None,
+    profile_id: str = "default",
+) -> None:
+    """Persist user intent & behavioral signal so Chitragupt learns habits continuously."""
+    await record_behavior_event(
+        session,
+        event_type="intent",
+        profile_id=profile_id,
+        session_id=session_id,
+        trip_id=trip_id,
+        emotion_label=emotion_label,
+        urgency_level=urgency_level,
+        payload={"intent": intent, "text_preview": (text_preview or "")[:140]},
+    )
+
+
+async def compute_user_habit_profile(
+    session: AsyncSession,
+    *,
+    profile_id: str = "default",
+) -> dict[str, Any]:
+    """Synthesize durable user habits, preferred modes, average budget, intents & emotion profile."""
+    memories = (
+        await session.scalars(
+            select(ChitraguptUserMemory)
+            .where(ChitraguptUserMemory.profile_id == profile_id)
+            .order_by(desc(ChitraguptUserMemory.updated_at))
+            .limit(40)
+        )
+    ).all()
+    events = (
+        await session.scalars(
+            select(ChitraguptBehaviorEvent)
+            .where(ChitraguptBehaviorEvent.profile_id == profile_id)
+            .order_by(desc(ChitraguptBehaviorEvent.created_at))
+            .limit(80)
+        )
+    ).all()
+    past_trips = (
+        await session.scalars(select(Trip).order_by(desc(Trip.created_at)).limit(25))
+    ).all()
+
+    dest_counts: dict[str, int] = {}
+    budgets: list[float] = []
+    for t in past_trips:
+        dest_counts[t.destination] = dest_counts.get(t.destination, 0) + 1
+        budgets.append(float(t.budget))
+
+    intent_counts: dict[str, int] = {}
+    emotion_counts: dict[str, int] = {}
+    tool_counts: dict[str, int] = {}
+    for ev in events:
+        if ev.emotion_label:
+            emotion_counts[ev.emotion_label] = emotion_counts.get(ev.emotion_label, 0) + 1
+        payload = ev.payload_json or {}
+        if payload.get("intent"):
+            k = str(payload["intent"])
+            intent_counts[k] = intent_counts.get(k, 0) + 1
+        if payload.get("tool_name"):
+            tk = str(payload["tool_name"])
+            tool_counts[tk] = tool_counts.get(tk, 0) + 1
+
+    diet_habits = [m.memory_key for m in memories if m.memory_type == "food_habit"]
+    transport_habits = [m.memory_key for m in memories if m.memory_type == "transport_habit"]
+    dislikes = [m.memory_key for m in memories if m.memory_type == "dislike"]
+    preferred_mode = (
+        "RAIL" if any("rail" in h or "berth" in h for h in transport_habits)
+        else "FLIGHT" if any("flight" in h for h in transport_habits)
+        else ("avoid_bus" if any("bus" in d for d in dislikes) else "flexible")
+    )
+    dominant_emotion = max(emotion_counts.items(), key=lambda x: x[1])[0] if emotion_counts else "neutral"
+
+    return {
+        "total_past_trips": len(past_trips),
+        "total_memories": len(memories),
+        "total_events_analyzed": len(events),
+        "avg_budget_inr": round(sum(budgets) / len(budgets)) if budgets else None,
+        "frequent_destinations": [k for k, _ in sorted(dest_counts.items(), key=lambda x: x[1], reverse=True)[:5]],
+        "preferred_mode": preferred_mode,
+        "diet_habits": diet_habits,
+        "transport_habits": transport_habits,
+        "dislikes": dislikes,
+        "top_intents": [k for k, _ in sorted(intent_counts.items(), key=lambda x: x[1], reverse=True)[:5]],
+        "frequent_tools": [k for k, _ in sorted(tool_counts.items(), key=lambda x: x[1], reverse=True)[:5]],
+        "dominant_emotion": dominant_emotion,
+    }
