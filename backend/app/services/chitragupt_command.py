@@ -51,6 +51,10 @@ from app.services.chitragupt_memory import (
     record_behavior_event,
     record_intent_signal,
 )
+from app.services.chitragupt_screen_tools import (
+    LANGUAGE_ALIASES,
+    sanitize_screen_state,
+)
 from app.services.chitragupt_tools import (
     TOOL_REGISTRY,
     execute_chitragupt_tool,
@@ -302,6 +306,54 @@ async def _fallback_plan_tools(
     if any(p in lower for p in ("open assistant", "conversation history", "go to assistant")):
         plan.append(("navigate_page", {"page": "assistant"}))
         return plan
+
+    # 0c. Live Screen Awareness & Universal Micro-Control commands (all pages, modes, 12 languages, 50 cities)
+    if any(p in lower for p in ("what's on my screen", "whats on my screen", "what is on my screen", "read my screen", "see my screen", "current screen")):
+        plan.append(("get_screen_state", {}))
+        return plan
+
+    if any(p in lower for p in ("swap cities", "swap origin", "reverse cities", "switch origin and destination")):
+        plan.append(("trigger_ui_control", {"control": "swap_cities"}))
+        return plan
+
+    if any(p in lower for p in ("browse cities", "show all cities", "open city list", "open cities")):
+        plan.append(("trigger_ui_control", {"control": "open_browse_cities"}))
+        return plan
+    if any(p in lower for p in ("close city list", "close cities", "hide city list")):
+        plan.append(("trigger_ui_control", {"control": "close_browse_cities"}))
+        return plan
+
+    if any(p in lower for p in ("switch language", "change language", "set language", "speak in ", "language to ")):
+        for alias_k in sorted(LANGUAGE_ALIASES.keys(), key=len, reverse=True):
+            if re.search(rf"\b{re.escape(alias_k)}\b", lower):
+                plan.append(("set_ui_language", {"language": alias_k}))
+                return plan
+
+    if any(p in lower for p in ("explore one city", "within city mode", "within-city mode", "single city mode")):
+        dest_one = next((c for c in _KNOWN_CITIES if re.search(rf"\b{re.escape(c.casefold())}\b", lower)), None)
+        plan.append(("set_planning_mode", {"mode": "within_city", "destination": dest_one}))
+        return plan
+    if any(p in lower for p in ("multi city mode", "multi-city mode", "multi destination mode", "multi-destination mode")):
+        plan.append(("set_planning_mode", {"mode": "multi_destination"}))
+        return plan
+    if any(p in lower for p in ("city to city mode", "city-to-city mode")):
+        plan.append(("set_planning_mode", {"mode": "city_to_city"}))
+        return plan
+
+    # Explicit "set Pune to Hyderabad" / "change route to Pune to Hyderabad"
+    if has_city_pair and any(p in lower for p in ("set ", "change ", "switch ", "select ", "put ")) and not dep_s and not budget and not pax and "compare" not in lower:
+        plan.append(("select_discover_cities", {"origin": origin, "destination": dest, "auto_launch": True}))
+        return plan
+
+    # Single-city origin/destination patch on any page ("change destination to Hyderabad", "set origin to Mumbai")
+    single_dest_m = re.search(r"\b(?:set|change|switch|update)\s+(?:my\s+)?(origin|destination|starting\s+city)\s+(?:to|as)\s+([a-z][a-z\s]{1,30}?)(?:[.,!]|$)", lower)
+    if single_dest_m:
+        from app.data.destinations import resolve_destination as _rd_s
+        sp_s = _rd_s(single_dest_m.group(2).strip())
+        if sp_s is not None:
+            f_key = "origin" if single_dest_m.group(1).startswith(("origin", "starting")) else "destination"
+            plan.append(("patch_screen_field", {"field": f_key, "value": sp_s.name}))
+            return plan
 
     # 0. Interactive Plan & Launch quick commands: Download, Auto-Fill Places, Jump to Edit Checkpoint, Create Trip
     if any(p in lower for p in ("download it", "download plan", "download my plan", "save plan json", "export plan")):
@@ -650,9 +702,11 @@ async def execute_chitragupt_command(
     source: str = "text",
     origin: str | None = None,
     destination: str | None = None,
+    screen_state: dict[str, Any] | None = None,
 ) -> ChitraguptCommandResponse:
-    """Run an autonomous multi-step command with auto thinking-level selection, memory, emotion awareness & HITL safety."""
+    """Run an autonomous multi-step command with live screen awareness, auto thinking-level selection, memory, emotion awareness & HITL safety."""
     started_at = time.perf_counter()
+    clean_screen = sanitize_screen_state(screen_state) if screen_state else None
     emotion = analyze_emotion(text)
     thinking_decision = select_thinking_level(
         text,
@@ -710,6 +764,7 @@ async def execute_chitragupt_command(
         current_page=current_page,
         origin=origin,
         destination=destination,
+        screen_state=clean_screen,
     )
     mem_block = _build_memory_context_block(
         memories=recalled,
@@ -825,6 +880,7 @@ async def execute_chitragupt_command(
                         trip=active_trip,
                         runtime=runtime,
                         idempotency_key=call_id,
+                        screen_state=clean_screen,
                     )
                     if tool_res.ui_action.type == "bind_trip" and tool_res.ui_action.trip_id:
                         active_trip = await session.get(Trip, UUID(tool_res.ui_action.trip_id))
@@ -914,6 +970,7 @@ async def execute_chitragupt_command(
                 trip=active_trip,
                 runtime=runtime,
                 idempotency_key=call_id,
+                screen_state=clean_screen,
             )
             if tool_res.ui_action.type == "bind_trip" and tool_res.ui_action.trip_id:
                 active_trip = await session.get(Trip, UUID(tool_res.ui_action.trip_id))
@@ -973,6 +1030,22 @@ async def execute_chitragupt_command(
                 elif any(e.tool_name == "jump_to_checkpoint" for e in executed_tools):
                     cp = str(draft_state.get("active_checkpoint") or "dates").replace("_", " ")
                     final_reply = f"{prefix}Opened the **{cp}** checkpoint — tell me the new details you'd like!"
+                elif any(e.tool_name == "get_screen_state" and e.status == "succeeded" for e in executed_tools):
+                    sc_item = next((e for e in executed_tools if e.tool_name == "get_screen_state"), None)
+                    sc = (sc_item.result or {}).get("screen_state", {}) if sc_item else {}
+                    pg = sc.get("page") or sc.get("route") or "unknown"
+                    pm = str(sc.get("planning_mode") or "city_to_city").replace("_", " ")
+                    o_c = sc.get("origin") or "unset"
+                    d_c = sc.get("destination") or "unset"
+                    stp = f", Step {int(sc['wizard_step']) + 1} ({sc.get('wizard_step_label', '')})" if sc.get("wizard_step") is not None else ""
+                    final_reply = f"{prefix}On your screen right now: **{pg}** ({pm}), route **{o_c} → {d_c}**{stp}."
+                elif any(e.tool_name == "set_ui_language" and e.status == "succeeded" for e in executed_tools):
+                    lg = next((e for e in executed_tools if e.tool_name == "set_ui_language"), None)
+                    final_reply = f"{prefix}Switched the app language to **{(lg.result or {}).get('language_name', 'selected language')}**."
+                elif any(e.tool_name == "set_planning_mode" and e.status == "succeeded" for e in executed_tools):
+                    pm_item = next((e for e in executed_tools if e.tool_name == "set_planning_mode"), None)
+                    pm_lbl = str((pm_item.result or {}).get("planning_mode", "")).replace("_", " ")
+                    final_reply = f"{prefix}Switched planning mode to **{pm_lbl}**."
                 elif any(e.tool_name == "select_discover_cities" for e in executed_tools):
                     final_reply = (
                         f"{prefix}Selected **{draft_state.get('origin', '')} → {draft_state.get('destination', '')}** on Discover OS "
@@ -1075,4 +1148,5 @@ async def execute_chitragupt_command(
         pending_confirmation=pending_confirmation,
         plan_draft=dict(cg_session.plan_draft_json or {}),
         trip_id=active_trip.id if active_trip else None,
+        screen_state_summary=clean_screen,
     )

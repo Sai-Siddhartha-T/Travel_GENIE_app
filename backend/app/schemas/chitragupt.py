@@ -18,6 +18,7 @@ class ChitraguptSessionCreateRequest(BaseModel):
     origin: str | None = Field(default=None, max_length=120)
     destination: str | None = Field(default=None, max_length=120)
     preferred_voice: str | None = Field(default=None, max_length=64)
+    screen_state: dict[str, Any] | None = None
 
 
 class ChitraguptSessionCreateResponse(BaseModel):
@@ -47,6 +48,7 @@ class ChitraguptToolExecuteRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     trip_id: UUID | None = None
     idempotency_key: str | None = Field(default=None, max_length=128)
+    screen_state: dict[str, Any] | None = None
 
 
 class ChitraguptUIAction(BaseModel):
@@ -64,6 +66,12 @@ class ChitraguptUIAction(BaseModel):
         "download_plan",
         "set_ola_ride",
         "open_ola_url",
+        "set_planning_mode",
+        "set_multi_city_stops",
+        "set_language",
+        "select_ui_option",
+        "patch_screen_form",
+        "trigger_ui_control",
     ] = "none"
     path: str | None = None
     query_keys: list[str] = Field(default_factory=list)
@@ -76,6 +84,8 @@ class ChitraguptUIAction(BaseModel):
     auto_launch: bool = True
     plan_draft: dict[str, Any] | None = None
     ola_ride: dict[str, Any] | None = None
+    payload: dict[str, Any] | None = None
+    expected_screen_state: dict[str, Any] | None = None
 
 
 class ChitraguptToolExecuteResponse(BaseModel):
@@ -138,6 +148,7 @@ class ChitraguptCommandRequest(BaseModel):
     origin: str | None = Field(default=None, max_length=120)
     destination: str | None = Field(default=None, max_length=120)
     source: Literal["text", "voice"] = "text"
+    screen_state: dict[str, Any] | None = None
 
 
 class ChitraguptExecutedToolItem(BaseModel):
@@ -163,6 +174,7 @@ class ChitraguptCommandResponse(BaseModel):
     pending_confirmation: dict[str, Any] | None = None
     plan_draft: dict[str, Any] | None = None
     trip_id: UUID | None = None
+    screen_state_summary: dict[str, Any] | None = None
 
 
 class ChitraguptMemoryCreateRequest(BaseModel):

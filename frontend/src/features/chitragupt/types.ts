@@ -98,7 +98,13 @@ export interface ChitraguptUIAction {
     | "trigger_auto_fill_places"
     | "download_plan"
     | "set_ola_ride"
-    | "open_ola_url";
+    | "open_ola_url"
+    | "set_planning_mode"
+    | "set_multi_city_stops"
+    | "set_language"
+    | "select_ui_option"
+    | "patch_screen_form"
+    | "trigger_ui_control";
   path?: string | null;
   query_keys?: string[];
   trip_id?: string | null;
@@ -110,6 +116,8 @@ export interface ChitraguptUIAction {
   auto_launch?: boolean;
   plan_draft?: ChitraguptPlanDraft | null;
   ola_ride?: ChitraguptOlaRidePayload | null;
+  payload?: Record<string, unknown> | null;
+  expected_screen_state?: Record<string, unknown> | null;
 }
 
 export interface ChitraguptSessionResponse {
@@ -181,6 +189,7 @@ export interface ChitraguptCommandResponse {
   pending_confirmation: ChitraguptPendingConfirmation | null;
   plan_draft?: ChitraguptPlanDraft | null;
   trip_id: string | null;
+  screen_state_summary?: Record<string, unknown> | null;
 }
 
 export interface ChitraguptMemorySnapshot {

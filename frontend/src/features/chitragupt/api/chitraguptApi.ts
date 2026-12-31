@@ -17,6 +17,7 @@ export async function createChitraguptSession(payload: {
   origin?: string;
   destination?: string;
   preferred_voice?: string;
+  screen_state?: Record<string, unknown>;
 }): Promise<ChitraguptSessionResponse> {
   return apiFetch<ChitraguptSessionResponse>("/api/chitragupt/sessions", {
     method: "POST",
@@ -28,6 +29,7 @@ export async function createChitraguptSession(payload: {
       origin: payload.origin,
       destination: payload.destination,
       preferred_voice: payload.preferred_voice,
+      screen_state: payload.screen_state ?? null,
     }),
   });
 }
@@ -51,6 +53,7 @@ export async function executeChitraguptTool(
     arguments: Record<string, unknown>;
     trip_id?: string | null;
     idempotency_key?: string;
+    screen_state?: Record<string, unknown>;
   }
 ): Promise<ChitraguptToolExecuteResponse> {
   return apiFetch<ChitraguptToolExecuteResponse>("/api/chitragupt/tools/execute", {
@@ -109,6 +112,7 @@ export async function executeChitraguptCommand(
     origin?: string;
     destination?: string;
     source?: "text" | "voice";
+    screen_state?: Record<string, unknown>;
   },
   sessionToken?: string | null
 ): Promise<ChitraguptCommandResponse> {
@@ -129,6 +133,7 @@ export async function executeChitraguptCommand(
       origin: payload.origin,
       destination: payload.destination,
       source: payload.source ?? "text",
+      screen_state: payload.screen_state ?? null,
     }),
   });
 }
@@ -154,6 +159,7 @@ export async function streamChitraguptCommand(
     origin?: string;
     destination?: string;
     source?: "text" | "voice";
+    screen_state?: Record<string, unknown>;
   },
   sessionToken: string | null,
   callbacks: ChitraguptStreamCallbacks = {}
@@ -177,6 +183,7 @@ export async function streamChitraguptCommand(
       origin: payload.origin,
       destination: payload.destination,
       source: payload.source ?? "text",
+      screen_state: payload.screen_state ?? null,
     }),
   });
   if (!res.ok || !res.body) {

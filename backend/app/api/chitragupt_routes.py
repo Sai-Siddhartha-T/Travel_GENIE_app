@@ -119,6 +119,7 @@ async def start_chitragupt_session(
                     origin=payload.origin,
                     destination=payload.destination,
                     preferred_voice=payload.preferred_voice,
+                    screen_state=payload.screen_state,
                 )
             )
         except PermissionError as exc:
@@ -234,6 +235,7 @@ async def execute_tool_bridge(
             trip=trip,
             runtime=runtime,
             idempotency_key=payload.idempotency_key,
+            screen_state=payload.screen_state,
         )
 
 
@@ -448,6 +450,7 @@ async def run_chitragupt_command(
             source=payload.source,
             origin=payload.origin,
             destination=payload.destination,
+            screen_state=payload.screen_state,
         )
 
 
@@ -539,6 +542,7 @@ async def stream_chitragupt_command(
                 source=payload.source,
                 origin=payload.origin,
                 destination=payload.destination,
+                screen_state=payload.screen_state,
             )
 
         # Emit each tool and UI action sequentially for smooth live UI replay with zero manual refresh

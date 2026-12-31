@@ -954,7 +954,17 @@ def _enrich_plan_draft(
             if isinstance(val, date):
                 draft[key] = val.isoformat()
             elif key in ("origin", "destination"):
-                draft[key] = resolve_city_name(str(val))
+                resolved = resolve_city_name(str(val))
+                if draft.get(key) and resolved and str(draft.get(key)).casefold() != resolved.casefold():
+                    draft.pop("launched_trip_id", None)
+                    draft.pop("proposal_id", None)
+                    draft.pop("selected_transport", None)
+                    if key == "destination":
+                        draft.pop("selected_hotel", None)
+                        draft.pop("selected_food_ids", None)
+                        draft.pop("selected_food_items", None)
+                        draft.pop("day_places", None)
+                draft[key] = resolved
             elif key == "constraints":
                 existing = list(draft.get("constraints") or [])
                 merged = list(dict.fromkeys([*existing, *[str(c).strip().lower() for c in val if str(c).strip()]]))
@@ -1150,21 +1160,37 @@ async def _h_update_plan_draft(
     dest = draft.get("destination") or "Hyderabad"
     path = f"/plan?origin={origin}&destination={dest}"
     step_labels = ["Cities", "Dates", "Travellers", "Budget & Mode", "Places", "Review"]
-    step_name = step_labels[min(5, max(0, int(draft.get("step", 0))))]
-    already_launched = bool(cg_session.trip_id or draft.get("launched_trip_id"))
+    step_idx = min(5, max(0, int(draft.get("step", 0))))
+    step_name = step_labels[step_idx]
+
+    screen = get_current_screen_state() or {}
+    screen_route = str(screen.get("route") or cg_session.current_page or "/")
+    on_discover_or_plan = not screen_route.startswith("/trips/")
+    # Never suppress Plan & Launch UI updates due to a stale trip_id when user is on Discover OS (/) or Plan & Launch (/plan)!
+    already_launched = (not on_discover_or_plan) and bool(draft.get("launched_trip_id"))
+    expected = None if already_launched else {
+        "page": "plan",
+        "origin": origin,
+        "destination": dest,
+        "wizard_step": step_idx,
+    }
     return (
         {
             "plan_draft": draft,
             "missing_fields": missing,
             "ready_to_launch": len(missing) == 0,
             "active_wizard_step": step_name,
+            "ui_update_dispatched": not already_launched,
         },
         ChitraguptUIAction(
             type="none" if already_launched else "update_plan_draft",
             path=None if already_launched else path,
+            origin=None if already_launched else origin,
+            destination=None if already_launched else dest,
             plan_draft=None if already_launched else draft,
+            expected_screen_state=expected,
         ),
-        f"Updated Plan & Launch (Step: {step_name}; missing: {', '.join(missing) or 'none'})",
+        f"Updated Plan & Launch: {origin} → {dest} (Step: {step_name}; missing: {', '.join(missing) or 'none'})",
     )
 
 
@@ -1364,15 +1390,29 @@ async def _h_select_discover_cities(
         cg_session.plan_draft_json,
         {"origin": orig, "destination": dest},
     )
+    # Explicitly clear stale launched_trip_id/proposal_id on fresh route selection
+    draft.pop("launched_trip_id", None)
+    draft.pop("proposal_id", None)
     cg_session.plan_draft_json = draft
     flag_modified(cg_session, "plan_draft_json")
     await session.flush()
+
+    screen = get_current_screen_state() or {}
+    screen_route = str(screen.get("route") or cg_session.current_page or "/")
+    already_on_plan = screen_route.startswith("/plan")
+    go_to_plan = args.auto_launch or already_on_plan
+    expected = {
+        "page": "plan" if go_to_plan else "discover",
+        "origin": orig,
+        "destination": dest,
+    }
 
     return (
         {
             "origin": orig,
             "destination": dest,
             "auto_launch": args.auto_launch,
+            "already_on_plan": already_on_plan,
             "next_checkpoint": draft["next_checkpoint"],
             "missing_fields": missing,
             "plan_draft": draft,
@@ -1385,8 +1425,9 @@ async def _h_select_discover_cities(
             auto_launch=args.auto_launch,
             path=f"/plan?origin={orig}&destination={dest}",
             plan_draft=draft,
+            expected_screen_state=expected,
         ),
-        f"Selected {orig} → {dest} on Discover OS and launched Plan & Launch",
+        f"Selected {orig} → {dest}" + (" on Plan & Launch" if already_on_plan else " on Discover OS and launched Plan & Launch"),
     )
 
 
@@ -2048,10 +2089,18 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
 
 
 from app.services.chitragupt_platform_tools import get_platform_tool_defs
+from app.services.chitragupt_screen_tools import (
+    get_current_screen_state,
+    get_screen_tool_defs,
+    reset_current_screen_state,
+    set_current_screen_state,
+)
 
 
 def _register_platform_tools() -> None:
     for td in get_platform_tool_defs():
+        TOOL_REGISTRY[td["name"]] = ToolSpec(**td)
+    for td in get_screen_tool_defs():
         TOOL_REGISTRY[td["name"]] = ToolSpec(**td)
 
 
@@ -2073,8 +2122,41 @@ async def execute_chitragupt_tool(
     runtime: WorkflowRuntime | None,
     idempotency_key: str | None = None,
     confirmed_audit: ChitraguptToolAuditLog | None = None,
+    screen_state: dict[str, Any] | None = None,
 ) -> ChitraguptToolExecuteResponse:
     started = time.perf_counter()
+    screen_ctx_token = set_current_screen_state(screen_state) if screen_state is not None else None
+    try:
+        return await _execute_chitragupt_tool_inner(
+            session=session,
+            cg_session=cg_session,
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            raw_arguments=raw_arguments,
+            trip=trip,
+            runtime=runtime,
+            idempotency_key=idempotency_key,
+            confirmed_audit=confirmed_audit,
+            started=started,
+        )
+    finally:
+        if screen_ctx_token is not None:
+            reset_current_screen_state(screen_ctx_token)
+
+
+async def _execute_chitragupt_tool_inner(
+    *,
+    session: AsyncSession,
+    cg_session: ChitraguptSession,
+    tool_call_id: str,
+    tool_name: str,
+    raw_arguments: dict[str, Any],
+    trip: Trip | None,
+    runtime: WorkflowRuntime | None,
+    idempotency_key: str | None,
+    confirmed_audit: ChitraguptToolAuditLog | None,
+    started: float,
+) -> ChitraguptToolExecuteResponse:
     spec = TOOL_REGISTRY.get(tool_name)
     if spec is None:
         audit = ChitraguptToolAuditLog(
