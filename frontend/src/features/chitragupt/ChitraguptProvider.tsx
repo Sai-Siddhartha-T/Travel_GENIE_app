@@ -27,6 +27,7 @@ import {
 } from "./api/chitraguptApi";
 import type {
   ChitraguptEmotionInfo,
+  ChitraguptOlaRidePayload,
   ChitraguptPendingConfirmation,
   ChitraguptPlanDraft,
   ChitraguptSessionResponse,
@@ -72,6 +73,10 @@ interface ChitraguptContextValue {
   discoverCitySelection: { origin: string; destination: string; launching: boolean; rev: number } | null;
   autoFillPlacesNonce: number;
   downloadPlanNonce: number;
+  activeDayCommand: { day: number; rev: number } | null;
+  activePlaceCommand: { placeId: string; day?: number | null; rev: number } | null;
+  olaRideCommand: (ChitraguptOlaRidePayload & { rev: number }) | null;
+  brainProvider: string | null;
   lastEmotion: ChitraguptEmotionInfo | null;
   thinkingInfo: ChitraguptThinkingInfo | null;
   recalledMemoriesCount: number;
@@ -124,6 +129,16 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [autoFillPlacesNonce, setAutoFillPlacesNonce] = useState(0);
   const [downloadPlanNonce, setDownloadPlanNonce] = useState(0);
+  const [activeDayCommand, setActiveDayCommand] = useState<{ day: number; rev: number } | null>(null);
+  const [activePlaceCommand, setActivePlaceCommand] = useState<{
+    placeId: string;
+    day?: number | null;
+    rev: number;
+  } | null>(null);
+  const [olaRideCommand, setOlaRideCommand] = useState<
+    (ChitraguptOlaRidePayload & { rev: number }) | null
+  >(null);
+  const [brainProvider, setBrainProvider] = useState<string | null>(null);
   const [lastEmotion, setLastEmotion] = useState<ChitraguptEmotionInfo | null>(null);
   const [thinkingInfo, setThinkingInfo] = useState<ChitraguptThinkingInfo | null>(null);
   const [recalledMemoriesCount, setRecalledMemoriesCount] = useState<number>(0);
@@ -221,6 +236,37 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         if (action.path) {
           navigate(action.path);
         }
+      } else if (action.type === "highlight_day" && action.day != null) {
+        const dayNum = Math.max(1, Number(action.day));
+        setActiveDayCommand({ day: dayNum, rev: Date.now() });
+        if (action.path) {
+          navigate(action.path);
+        } else if (activeTripId && !location.pathname.includes("/itinerary")) {
+          navigate(`/trips/${activeTripId}/itinerary`);
+        }
+      } else if (action.type === "highlight_place" && action.place_id) {
+        setActivePlaceCommand({
+          placeId: String(action.place_id),
+          day: action.day ?? null,
+          rev: Date.now(),
+        });
+        if (action.path) {
+          navigate(action.path);
+        } else if (activeTripId && !location.pathname.includes("/itinerary")) {
+          navigate(`/trips/${activeTripId}/itinerary`);
+        }
+      } else if (action.type === "set_ola_ride" && action.ola_ride) {
+        setOlaRideCommand({ ...action.ola_ride, confirmed: false, rev: Date.now() });
+        if (action.path) {
+          navigate(action.path);
+        } else if (activeTripId) {
+          navigate(`/trips/${activeTripId}/mobility`);
+        }
+      } else if (action.type === "open_ola_url" && action.ola_ride) {
+        setOlaRideCommand({ ...action.ola_ride, confirmed: true, rev: Date.now() });
+        if (action.ola_ride.booking_url && typeof window !== "undefined") {
+          window.open(action.ola_ride.booking_url, "_blank", "noopener,noreferrer");
+        }
       } else if (action.type === "navigate" && action.path) {
         navigate(action.path);
       }
@@ -230,7 +276,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [navigate, queryClient]
+    [activeTripId, location.pathname, navigate, queryClient]
   );
 
   const appendTranscript = useCallback(
@@ -664,6 +710,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           sessionToken: res.session_access_token,
         };
         setLastEmotion(res.emotion);
+        if (res.brain_provider) setBrainProvider(res.brain_provider);
         if (res.thinking) setThinkingInfo(res.thinking);
         setRecalledMemoriesCount(res.recalled_memories_count);
         setLastEngine(res.engine);
@@ -812,6 +859,10 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         discoverCitySelection,
         autoFillPlacesNonce,
         downloadPlanNonce,
+        activeDayCommand,
+        activePlaceCommand,
+        olaRideCommand,
+        brainProvider,
         lastEmotion,
         thinkingInfo,
         recalledMemoriesCount,

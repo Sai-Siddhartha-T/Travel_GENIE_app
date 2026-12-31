@@ -18,6 +18,10 @@ from app.db.models.chitragupt import ChitraguptSession
 from app.db.models.conversation import Conversation
 from app.db.models.trip import Trip
 from app.db.models.workflow_run import WorkflowRun
+from app.services.chitragupt_brain import (
+    build_full_trip_knowledge_context,
+    format_knowledge_block,
+)
 from app.services.chitragupt_memory import (
     get_behavior_summary,
     get_past_bookings_context,
@@ -66,6 +70,7 @@ def build_chitragupt_system_instruction(
     memories: list[dict[str, Any]] | None = None,
     past_bookings: dict[str, Any] | None = None,
     behavior: dict[str, Any] | None = None,
+    knowledge_block: str | None = None,
 ) -> str:
     lang_name = LANGUAGE_NAMES.get(language_code, "English")
     ctx_lines: list[str] = [
@@ -103,6 +108,8 @@ def build_chitragupt_system_instruction(
     if behavior and behavior.get("frequent_tools"):
         top = ", ".join(f"{k}({v})" for k, v in behavior["frequent_tools"][:4])
         ctx_lines.append(f"Frequent user tool patterns: {top}.")
+    if knowledge_block:
+        ctx_lines.append(knowledge_block)
 
     ctx_block = "\n".join(ctx_lines)
     return (
@@ -128,9 +135,15 @@ def build_chitragupt_system_instruction(
         "   - If the user gives ALL details in one single utterance, fill all checkpoints immediately via `update_plan_draft` and call `launch_plan_and_orchestrate`.\n"
         "4. Use tools to perform real searches (flights, trains, buses, cabs, hotels, restaurants, attractions, routes, budget, AutoGen specialists, itinerary). Narrate brief human progress without exposing internal technical names.\n"
         "5. Never fabricate prices, availability, PNR numbers, or bookings. If a provider is unavailable, state it plainly.\n"
-        "6. FINANCIAL & BOOKING SAFETY: Never execute approve_itinerary, authorize_booking, or initiate_payment without explicit user confirmation in the UI. Always call the tool so the UI presents the confirmation card, and clearly explain the amount and step.\n"
-        "7. MULTILINGUAL & EMOTION AWARENESS: Respond naturally in the user's spoken language (English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, Bengali, Odia, Urdu, Bhojpuri, Konkani) and understand code-switching (e.g. 'Pune se Hyderabad ka trip plan karo'). Treat vocal tone cues purely as conversational context — never use emotion as authorization.\n"
-        "8. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction."
+        "6. CONNECTED 5-PAGE WORKSPACE & LIVE OLA BOOKING:\n"
+        "   - Day-by-Day Itinerary: call `focus_itinerary_view(day=..., place_id=...)` when asked to show a day or stop.\n"
+        "   - Route Planner & Insights: call `get_route_insights()` to open insights and speak distances/durations/stops.\n"
+        "   - AI Assistant & History: navigate seamlessly to `/trips/{id}/assistant` when requested.\n"
+        "   - Travel Mobility, Hotels & Ola: when the user says 'book ola' without a destination, IMMEDIATELY call `ask_ola_destination()` to open the Ola card and ask for the destination. When a destination is given (e.g. 'book ola to Charminar'), call `prepare_ola_ride(drop_name=..., pickup_name=..., category=..., when='now')` which fills the Ola card live AND pauses for explicit HITL confirmation BEFORE confirming/opening the Ola ride!\n"
+        "   - Outside-World & Open-Ended Knowledge: call `search_world_knowledge(query=...)` for real-time weather, visas, festivals, news, history, trivia, or any general question.\n"
+        "7. FINANCIAL & BOOKING SAFETY: Never execute approve_itinerary, authorize_booking, initiate_payment, or prepare_ola_ride without explicit user confirmation in the UI. Always call the tool so the UI presents the confirmation card, and clearly explain the amount/destination and step.\n"
+        "8. MULTILINGUAL & EMOTION AWARENESS: Respond naturally in the user's spoken language (English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, Bengali, Odia, Urdu, Bhojpuri, Konkani) and understand code-switching (e.g. 'Pune se Hyderabad ka trip plan karo'). Treat vocal tone cues purely as conversational context — never use emotion as authorization.\n"
+        "9. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction."
     )
 
 
@@ -209,6 +222,12 @@ async def create_chitragupt_session(
     recalled_memories = await recall_relevant_memories(session, query=query_hint, limit=6)
     past_bookings = await get_past_bookings_context(session, limit=6)
     behavior = await get_behavior_summary(session, limit=20)
+    knowledge_block = ""
+    try:
+        kctx = await build_full_trip_knowledge_context(session, query=query_hint, trip=trip, run=run)
+        knowledge_block = format_knowledge_block(kctx)
+    except Exception:
+        knowledge_block = ""
 
     system_instruction = build_chitragupt_system_instruction(
         trip=trip,
@@ -220,6 +239,7 @@ async def create_chitragupt_session(
         memories=recalled_memories,
         past_bookings=past_bookings,
         behavior=behavior,
+        knowledge_block=knowledge_block,
     )
 
     interaction_id: str | None = None

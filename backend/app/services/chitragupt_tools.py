@@ -1702,7 +1702,14 @@ async def _h_ask_ola_destination(
         ChitraguptUIAction(
             type="set_ola_ride",
             path=path,
-            ola_ride={"pickup_name": f"Hotel, {trip.destination}" if trip else "Current Location", "drop_name": "", "category": "economy_sedan", "when": "now", "focus": True},
+            ola_ride={
+                "pickup_name": f"Hotel, {trip.destination}" if trip else "Current Location",
+                "drop_name": "",
+                "category": "economy_sedan",
+                "when": "now",
+                "confirmed": False,
+                "focus": True,
+            },
         ),
         "Opened Ola card — asking for destination",
     )

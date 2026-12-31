@@ -74,6 +74,16 @@ export interface ChitraguptPlanDraft {
   _rev?: number;
 }
 
+export interface ChitraguptOlaRidePayload {
+  pickup_name?: string;
+  drop_name?: string;
+  category?: string;
+  when?: "now" | "later" | string;
+  booking_url?: string;
+  confirmed?: boolean;
+  focus?: boolean;
+}
+
 export interface ChitraguptUIAction {
   type:
     | "none"
@@ -86,7 +96,9 @@ export interface ChitraguptUIAction {
     | "update_plan_draft"
     | "select_discover_cities"
     | "trigger_auto_fill_places"
-    | "download_plan";
+    | "download_plan"
+    | "set_ola_ride"
+    | "open_ola_url";
   path?: string | null;
   query_keys?: string[];
   trip_id?: string | null;
@@ -97,6 +109,7 @@ export interface ChitraguptUIAction {
   destination?: string | null;
   auto_launch?: boolean;
   plan_draft?: ChitraguptPlanDraft | null;
+  ola_ride?: ChitraguptOlaRidePayload | null;
 }
 
 export interface ChitraguptSessionResponse {
@@ -158,6 +171,7 @@ export interface ChitraguptCommandResponse {
   session_access_token: string;
   reply: string;
   engine: "gemini_agentic" | "fallback_planner";
+  brain_provider?: string | null;
   emotion: ChitraguptEmotionInfo;
   thinking?: ChitraguptThinkingInfo | null;
   recalled_memories_count: number;

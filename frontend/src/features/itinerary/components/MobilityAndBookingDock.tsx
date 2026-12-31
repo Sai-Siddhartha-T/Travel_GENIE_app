@@ -11,7 +11,7 @@ import {
   Train,
   Utensils,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type IndiaFlightItem,
   type NearbyGpsFoodItem,
@@ -24,6 +24,7 @@ import {
 import { apiFetch } from "../../../api/client";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
+import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
 import type { ItineraryProposal, TripResponse } from "../../../types/api";
 import type { RankedOptionItem } from "./DecisionIntelligencePanel";
 
@@ -106,9 +107,33 @@ export function MobilityAndBookingDock({
   onRefreshHotels?: () => void;
   onRefreshRestaurants?: () => void;
 }) {
+  const { olaRideCommand } = useChitragupt();
+  const olaCardRef = useRef<HTMLDivElement | null>(null);
   const [pickupHome, setPickupHome] = useState(`Home, ${trip.origin}`);
+  const [dropDest, setDropDest] = useState("");
+  const [olaCategory, setOlaCategory] = useState("economy_sedan");
+  const [olaWhen, setOlaWhen] = useState<"now" | "later">("later");
+  const [olaHighlight, setOlaHighlight] = useState(false);
   const [pickupTime, setPickupTime] = useState("06:30");
   const [olaConfirmed, setOlaConfirmed] = useState(true);
+
+  // Sync live Ola ride commands from Chitragupt (voice/text -> auto-fill + focus ring)
+  useEffect(() => {
+    if (!olaRideCommand) return;
+    if (olaRideCommand.pickup_name) setPickupHome(olaRideCommand.pickup_name);
+    if (olaRideCommand.drop_name != null) setDropDest(olaRideCommand.drop_name);
+    if (olaRideCommand.category) setOlaCategory(olaRideCommand.category);
+    if (olaRideCommand.when === "now" || olaRideCommand.when === "later") {
+      setOlaWhen(olaRideCommand.when);
+    }
+    setOlaHighlight(true);
+    setOlaConfirmed(Boolean(olaRideCommand.confirmed));
+    window.setTimeout(() => {
+      olaCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
+    const timer = window.setTimeout(() => setOlaHighlight(false), 6500);
+    return () => window.clearTimeout(timer);
+  }, [olaRideCommand]);
   const [flightDir, setFlightDir] = useState<"outbound" | "return" | "custom">("outbound");
   const [customOrigin, setCustomOrigin] = useState(trip.origin || "Delhi");
   const [customDest, setCustomDest] = useState(trip.destination || "Goa");
@@ -238,6 +263,15 @@ export function MobilityAndBookingDock({
     budgetHotels[0]?.hotel_name ??
     (proposal as { hotel_origin?: { name?: string } } | null | undefined)?.hotel_origin?.name ??
     `Hotel in ${trip.destination}`;
+
+  const customOlaUrl = dropDest.trim()
+    ? buildOlaWebDeepLink({
+        pickupName: pickupHome,
+        dropName: dropDest.trim(),
+        category: olaCategory,
+        when: olaWhen,
+      })
+    : "";
 
   const airportOriginUrl = buildOlaWebDeepLink({
     pickupName: `${pickupHome} (${pickupTime})`,
@@ -674,6 +708,13 @@ export function MobilityAndBookingDock({
       </Card>
 
       {/* CARD 5: Ola Cab */}
+      <div
+        ref={olaCardRef}
+        id="ola-cab-booking-card"
+        className={`rounded-2xl transition-all duration-300 ${
+          olaHighlight ? "ring-2 ring-emerald-500 ring-offset-2 ring-offset-transparent shadow-lg shadow-emerald-500/20" : ""
+        }`}
+      >
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -682,7 +723,7 @@ export function MobilityAndBookingDock({
               Ola Cab — Door-to-Door Airport, Station & Hotel Transfers
             </h2>
             <p className="text-xs text-ink-muted">
-              Set your pickup location & time, then launch Ola Web booking directly.
+              Set your pickup & destination directly, or tell Chitragupt &ldquo;Book Ola to Charminar&rdquo;.
             </p>
           </div>
           <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-ink">
@@ -696,10 +737,18 @@ export function MobilityAndBookingDock({
           </label>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        {olaRideCommand && !olaRideCommand.confirmed && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-950">
+            {dropDest.trim()
+              ? `Chitragupt prepared your Ola ${olaCategory.replace(/_/g, " ")} ride to "${dropDest}". Waiting for your explicit Confirm in Chitragupt before opening Ola.`
+              : "Chitragupt opened Ola Cab booking — please tell Chitragupt or type your destination below."}
+          </div>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="flex flex-col gap-1">
             <label htmlFor="ola-pickup-home" className="text-xs font-bold text-ink">
-              Origin Pickup Address ({trip.origin})
+              {olaRideCommand ? "Pickup Location" : `Pickup Location (${trip.origin})`}
             </label>
             <input
               id="ola-pickup-home"
@@ -708,6 +757,38 @@ export function MobilityAndBookingDock({
               onChange={(e) => setPickupHome(e.target.value)}
               className="rounded-lg border border-white/60 bg-white/40 px-3 py-2 text-xs font-medium text-ink focus:outline-none"
             />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="ola-drop-dest" className="text-xs font-bold text-ink">
+              Drop / Destination
+            </label>
+            <input
+              id="ola-drop-dest"
+              type="text"
+              value={dropDest}
+              onChange={(e) => setDropDest(e.target.value)}
+              placeholder={`e.g. Charminar, ${trip.destination}`}
+              className="rounded-lg border border-white/60 bg-white/40 px-3 py-2 text-xs font-medium text-ink focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="ola-category" className="text-xs font-bold text-ink">
+              Cab Category
+            </label>
+            <select
+              id="ola-category"
+              value={olaCategory}
+              onChange={(e) => setOlaCategory(e.target.value)}
+              className="rounded-lg border border-white/60 bg-white/40 px-3 py-2 text-xs font-medium text-ink focus:outline-none"
+            >
+              <option value="economy_sedan">Sedan</option>
+              <option value="compact">Mini</option>
+              <option value="micro">Micro</option>
+              <option value="luxury_sedan">Prime</option>
+              <option value="economy_suv">Prime SUV</option>
+              <option value="auto">Auto</option>
+              <option value="bike">Bike</option>
+            </select>
           </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="ola-pickup-time" className="text-xs font-bold text-ink">
@@ -724,6 +805,22 @@ export function MobilityAndBookingDock({
         </div>
 
         <div className="flex flex-wrap gap-2.5">
+          {customOlaUrl && (
+            <a
+              href={customOlaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                olaConfirmed
+                  ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                  : "pointer-events-none bg-surface-muted text-ink-muted opacity-50"
+              }`}
+            >
+              <Car className="h-3.5 w-3.5" />
+              Book Ola ({olaWhen === "now" ? "Ride Now" : "Later"}): → {dropDest}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
           <a
             href={airportOriginUrl}
             target="_blank"
@@ -751,6 +848,7 @@ export function MobilityAndBookingDock({
           </a>
         </div>
       </Card>
+      </div>
     </div>
   );
 }

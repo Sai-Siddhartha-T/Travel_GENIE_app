@@ -212,7 +212,7 @@ export function ChitraguptDock() {
                 <ShieldAlert className="h-4 w-4 text-amber-900" />
                 Confirmation Required: {pendingConfirmation.toolName.replace(/_/g, " ")}
               </div>
-              <p className="text-slate-950">{pendingConfirmation.prompt}</p>
+              <p className="text-slate-950">{renderInlineMarkdown(pendingConfirmation.prompt)}</p>
               <div className="flex gap-2">
                 <Button
                   variant="primary"
@@ -277,7 +277,7 @@ export function ChitraguptDock() {
           )}
 
           {/* Live Transcripts */}
-          <div className="min-h-[200px] flex-1 space-y-2 overflow-y-auto px-4 py-2.5 text-xs">
+          <div className="min-h-[96px] flex-1 space-y-2 overflow-y-auto px-4 py-2.5 text-xs">
             {transcripts.length === 0 && !liveAssistantBuffer && (
               <p className="text-center font-medium text-slate-950">
                 Speak naturally or type below: &ldquo;Compare flights and hotels to Goa under ₹4,000&rdquo;, &ldquo;Remember I am vegetarian&rdquo;, or &ldquo;Show my past bookings&rdquo;.
@@ -310,7 +310,7 @@ export function ChitraguptDock() {
           </div>
 
           {/* Text Input Fallback + Link to Full History */}
-          <form onSubmit={handleSubmit} className="space-y-2 border-t border-white/45 bg-white/10 px-3 py-2.5">
+          <form onSubmit={handleSubmit} className="shrink-0 space-y-2 border-t border-white/45 bg-white/10 px-3 py-2.5">
             <div className="flex items-center gap-1.5">
               <input
                 id="chitragupt-composer-input"
@@ -320,7 +320,7 @@ export function ChitraguptDock() {
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder="Type a command or ask Chitragupt..."
                 aria-label="Message Chitragupt"
-                className="flex-1 rounded-lg border border-white/60 bg-white/30 px-3 py-1.5 text-xs font-semibold text-slate-950 placeholder:text-slate-800 focus:border-emerald-900 focus:outline-none"
+                className="min-h-[36px] flex-1 rounded-lg border border-white/60 bg-white/30 px-3 py-2 text-xs font-semibold text-slate-950 placeholder:text-slate-800 focus:border-emerald-900 focus:outline-none"
               />
               <Button type="submit" variant="primary" size="sm" disabled={!draft.trim() || state === "executing_task"}>
                 <Send className="h-3.5 w-3.5" />

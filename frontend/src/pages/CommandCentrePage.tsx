@@ -23,6 +23,7 @@ import {
 import { Button } from "../components/ui/Button";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/StatusStates";
 import { AssistantPanel } from "../features/assistant/components/AssistantPanel";
+import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -55,6 +56,21 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [originHero, setOriginHero] = useState<string | null>(null);
   const [destHero, setDestHero] = useState<string | null>(null);
+  const { activeDayCommand, activePlaceCommand } = useChitragupt();
+
+  // Live voice/text sync from Chitragupt to Day-by-Day Itinerary & Map Pin
+  useEffect(() => {
+    if (!activeDayCommand) return;
+    setSelectedDay(activeDayCommand.day);
+  }, [activeDayCommand]);
+
+  useEffect(() => {
+    if (!activePlaceCommand) return;
+    if (activePlaceCommand.day != null) {
+      setSelectedDay(activePlaceCommand.day);
+    }
+    setSelectedPlaceId(activePlaceCommand.placeId);
+  }, [activePlaceCommand]);
 
   const tripQuery = useQuery({
     queryKey: ["trip", tripId],
