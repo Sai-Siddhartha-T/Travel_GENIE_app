@@ -1,7 +1,7 @@
 """Deterministic validation of domestic-India travel constraints."""
 
 from app.core.config import settings
-from app.data.destinations import FIFTY_DESTINATIONS, resolve_destination
+from app.data.destinations import FIFTY_DESTINATIONS
 from app.schemas.travel import TravelRequest
 
 # Supported Indian origin/destination cities. Case-insensitive, alias-aware.
@@ -61,7 +61,7 @@ def normalize_city(value: str) -> str:
 def ensure_india_only(request: TravelRequest) -> None:
     """Reject any origin or destination outside the supported Indian cities."""
     for field, value in (("origin", request.origin), ("destination", request.destination)):
-        if normalize_city(value) not in INDIAN_CITIES and resolve_destination(value) is None:
+        if normalize_city(value) not in INDIAN_CITIES:
             raise DomesticTravelError(
                 f"{field.capitalize()} must be a supported Indian city; '{value}' is not supported"
             )
