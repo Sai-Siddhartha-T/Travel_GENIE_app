@@ -259,7 +259,11 @@ async def extract_and_store_memories_from_text(
 
 def _fetch_catalog_bookings_sync(limit: int = 10) -> list[dict[str, Any]]:
     """Read issued tickets & passenger forms from the separate travel_genie_catalog DB."""
-    dsn = settings.catalog_database_url.replace("postgresql+psycopg://", "postgresql://")
+    secret_url = settings.catalog_database_url
+    raw_url = secret_url.get_secret_value().strip() if secret_url else ""
+    if not raw_url:
+        return []
+    dsn = raw_url.replace("postgresql+psycopg://", "postgresql://")
     try:
         with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=3) as conn:
             cur = conn.cursor()

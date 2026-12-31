@@ -92,10 +92,48 @@ async def list_destinations(
 
 @platform_router.get("/api/v1/destinations/parity", response_model=DestinationParitySummary)
 async def get_destination_parity() -> DestinationParitySummary:
+    from pathlib import Path
+
+    from app.db.catalog_seed_data import CITY_FOOD_CURATED
+    from app.tools.attraction_data import CITY_FAMOUS_ATTRACTIONS
+
     reg = validate_destination_registry()
     prov = provider_readiness()
+    food_keys = {k.casefold() for k in CITY_FOOD_CURATED}
+    attr_keys = {k.casefold() for k in CITY_FAMOUS_ATTRACTIONS}
+    hero_root = Path(__file__).resolve().parents[3] / "frontend" / "src" / "assets" / "cities"
+    live_configured = bool(
+        prov.get("google_maps_api_key_configured")
+        or prov.get("serpapi_api_key_configured")
+        or prov.get("ors_api_key_configured")
+    )
+
     dests = []
+    counts = {
+        "has_curated_landmarks": 0,
+        "has_extended_attractions": 0,
+        "has_curated_food_catalog": 0,
+        "has_local_hero_image": 0,
+        "supports_live_providers": 0,
+    }
     for d in FIFTY_DESTINATIONS:
+        candidates = {d.id.casefold(), d.name.casefold(), *(a.casefold() for a in d.aliases)}
+        has_landmarks = len(d.landmarks) > 0
+        has_ext_attr = bool(candidates & attr_keys)
+        has_food = bool(candidates & food_keys)
+        has_hero = (hero_root / d.id / "hero.webp").exists() or (hero_root / d.id / "hero.jpg").exists()
+
+        if has_landmarks:
+            counts["has_curated_landmarks"] += 1
+        if has_ext_attr:
+            counts["has_extended_attractions"] += 1
+        if has_food:
+            counts["has_curated_food_catalog"] += 1
+        if has_hero:
+            counts["has_local_hero_image"] += 1
+        if live_configured:
+            counts["supports_live_providers"] += 1
+
         dests.append(
             {
                 "id": d.id,
@@ -105,10 +143,15 @@ async def get_destination_parity() -> DestinationParitySummary:
                 "is_original_twenty": d.is_original_twenty,
                 "landmarks_count": len(d.landmarks),
                 "has_coords": True,
+                "has_curated_landmarks": has_landmarks,
+                "has_extended_attractions": has_ext_attr,
+                "has_curated_food_catalog": has_food,
+                "has_local_hero_image": has_hero,
                 "supports_within_city": True,
                 "supports_multi_destination": True,
                 "supports_live_replanning": True,
                 "supports_chitragupt": True,
+                "supports_live_providers": live_configured,
                 "live_google_maps_key": bool(prov.get("google_maps_api_key_configured")),
                 "live_serpapi_key": bool(prov.get("serpapi_api_key_configured")),
                 "live_ors_key": bool(prov.get("ors_api_key_configured")),
@@ -121,6 +164,7 @@ async def get_destination_parity() -> DestinationParitySummary:
         new_destinations_count=reg["new_destinations_count"],
         errors=reg["errors"],
         providers=prov,
+        coverage_counts=counts,
         destinations=dests,
         updated_at=datetime.now(timezone.utc),
     )

@@ -116,5 +116,6 @@ class DestinationParitySummary(BaseModel):
     new_destinations_count: int
     errors: list[str]
     providers: dict[str, Any]
+    coverage_counts: dict[str, int] = Field(default_factory=dict)
     destinations: list[dict[str, Any]]
     updated_at: datetime | None = None

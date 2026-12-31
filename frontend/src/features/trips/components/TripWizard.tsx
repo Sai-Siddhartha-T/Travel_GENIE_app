@@ -252,8 +252,8 @@ export function TripWizard({
       arrivalTime?: string;
     })[]
   >(() => {
-    const destImg = `/cities/${destCity.id}/place-1.jpg`;
-    const origImg = `/cities/${originCity.id}/place-1.jpg`;
+    const destImg = `/cities/${destCity.id}/place-1.webp`;
+    const origImg = `/cities/${originCity.id}/place-1.webp`;
     const catalogItems = catalogTravelQuery.data?.items ?? [];
     if (intercityMode !== "DRIVE" && catalogItems.length > 0) {
       return catalogItems.map((item) => ({
@@ -308,7 +308,7 @@ export function TripWizard({
           subtitle: "Evening Flight with Complimentary Meal",
           duration: "1h 30m",
           priceInr: 5600 * travellers,
-          imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+          imageUrl: `/cities/${destCity.id}/place-2.webp`,
           mode: "FLIGHT",
         },
       ];
@@ -339,7 +339,7 @@ export function TripWizard({
           subtitle: "IRCTC 2-Tier AC • Priority Fast Train",
           duration: "8h 10m",
           priceInr: 2250 * travellers,
-          imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+          imageUrl: `/cities/${destCity.id}/place-2.webp`,
           mode: "RAIL",
         },
       ];
@@ -464,7 +464,7 @@ export function TripWizard({
         cuisine: "Local Breakfast & Street Cafe",
         rating: 4.5,
         dailyPriceInr: Math.round(basePerPerson * travellers * 1.0),
-        imageUrl: `/cities/${destCity.id}/place-2.jpg`,
+        imageUrl: `/cities/${destCity.id}/place-2.webp`,
       },
       {
         id: "food-2",
@@ -472,7 +472,7 @@ export function TripWizard({
         cuisine: "Authentic Regional Dining",
         rating: 4.6,
         dailyPriceInr: Math.round(350 * travellers),
-        imageUrl: `/cities/${destCity.id}/place-3.jpg`,
+        imageUrl: `/cities/${destCity.id}/place-3.webp`,
       },
       {
         id: "food-3",
@@ -480,7 +480,7 @@ export function TripWizard({
         cuisine: "Specialty Coffee & All-Day Cafe",
         rating: 4.7,
         dailyPriceInr: Math.round(520 * travellers),
-        imageUrl: `/cities/${destCity.id}/place-4.jpg`,
+        imageUrl: `/cities/${destCity.id}/place-4.webp`,
       },
     ];
   }, [catalogFoodQuery.data, destCity.id, destCity.name, travellers]);

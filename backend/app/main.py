@@ -21,7 +21,7 @@ from app.api.errors import (  # noqa: E402
 from app.api.middleware import RequestContextMiddleware  # noqa: E402
 from app.api.platform_routes import platform_router  # noqa: E402
 from app.api.routes import router  # noqa: E402
-from app.core.config import settings  # noqa: E402
+from app.core.config import settings, validate_production_settings  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
 from app.core.observability import configure_tracing  # noqa: E402
 from app.db.engine import async_engine, sync_engine  # noqa: E402
@@ -31,6 +31,7 @@ from app.workflows.runtime import WorkflowRuntime  # noqa: E402
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging(settings.log_level)
+    validate_production_settings()
     configure_tracing()
     runtime = WorkflowRuntime()
     try:

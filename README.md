@@ -363,8 +363,10 @@ Travel-Genie/
 │   ├── src/i18n/translations.tsx      # 12 Indian language UI translations
 │   ├── src/styles/tokens.css          # Crystal-glass design tokens
 │   └── vercel.json                    # Vercel SPA routing config
-├── docs/                              # Architecture, API, evaluation & readiness docs
-├── ola_deep_link.txt                  # Official Ola Web/App Deep Link parameter reference
+├── docs/                              # Documentation index (docs/README.md), architecture, API,
+│   ├── integrations/ola-deep-links.md # Official Ola Web/App Deep Link parameter reference
+│   ├── history/first_draft.md         # Archived superseded brainstorming notes
+│   └── references/                    # Concise upstream Microsoft Agent Framework summary
 ├── requirements.txt
 └── README.md
 ```
@@ -380,7 +382,8 @@ Configure private values in the Git-ignored root `.env` (see `.env.example` as t
 | **Voice & Multi-LLM Brain** | `GEMINI_API_KEY`, `GEMINI_LIVE_MODEL` (`gemini-live-1`), `GEMINI_LIVE_VOICE`, `GEMINI_LIVE_THINKING_LEVEL`, `CHITRAGUPT_AUTO_THINKING`, `CHITRAGUPT_DEFAULT_THINKING_LEVEL`, `GROQ_API_KEY`, `OLLAMA_BASE_URL`, `LLM_PROVIDER`, `LLM_MODEL` |
 | **Maps, Routes & Discovery** | `GOOGLE_MAPS_API_KEY`, `GEOCODING_PROVIDER`, `ORS_API_KEY`, `SERPAPI_API_KEY`, `ATTRACTION_PROVIDER`, `HOTEL_PROVIDER`, `RESTAURANT_PROVIDER`, `ROUTES_PROVIDER`, `TRANSPORT_PROVIDER` |
 | **Databases** | `DATABASE_URL`, `DATABASE_SYNC_URL`, `DATABASE_TEST_URL`, `CHECKPOINT_DATABASE_URL`, `CATALOG_DB_HOST`, `CATALOG_DB_PORT`, `CATALOG_DB_NAME`, `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD`, `CATALOG_DATABASE_URL` |
-| **Payments & Suppliers** | `RAZORPAY_MODE` (`test`), `RAZORPAY_API_KEY` / `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `HOTELBEDS_BASE_URL`, `HOTELBEDS_HOTEL_API_KEY`, `HOTELBEDS_HOTEL_API_SECRET` |
+| **Payments & Suppliers** | `RAZORPAY_MODE` (`test`), `RAZORPAY_ALLOW_LIVE_MODE` (`false`), `RAZORPAY_API_KEY` / `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `HOTELBEDS_HOTEL_API_KEY`, `HOTELBEDS_HOTEL_API_SECRET` |
+| **Eval Harness Only** | `GROQ_FREE_TIER_CONFIRMED`, `GEMINI_FREE_TIER_CONFIRMED` *(used by `backend/framework_evaluation/`, not core `Settings`)* |
 | **Limits, Security & Observability** | `MAX_MULTI_DESTINATIONS` (default `10`), `MAX_TRIP_DURATION_DAYS`, `MAX_TRAVELLERS`, `CORS_ALLOWED_ORIGINS`, `CHITRAGUPT_GUEST_SESSION_SECRET`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` |
 | **Frontend (`frontend/.env.local`)** | `VITE_API_BASE_URL` (optional; Vite proxies `/api` in dev), `VITE_GOOGLE_MAPS_BROWSER_API_KEY` (optional) |
 
@@ -475,7 +478,9 @@ npx tsc --noEmit; if ($LASTEXITCODE -eq 0) { npm run build }
 - **Non-Production Booking**: Razorpay runs in **test mode** and supplier integrations are not live commercial bookings.
 
 ### Further Documentation
+- [Master documentation index](docs/README.md)
 - [Backend setup, API contracts & operational recovery](backend/README.md)
+- [Ola deep links integration reference](docs/integrations/ola-deep-links.md)
 - [Architecture & design decisions](docs/ARCHITECTURE-DECISIONS.md)
 - [Database design](docs/DATABASE-DESIGN.md)
 - [Frontend architecture](docs/frontend-architecture.md)

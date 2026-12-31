@@ -41,7 +41,23 @@ def test_01_fifty_destination_registry_and_api_parity() -> None:
         pd = p.json()
         assert pd["valid"] is True
         assert pd["count"] == 50
-        assert all(d["supports_within_city"] and d["supports_multi_destination"] and d["supports_live_replanning"] and d["supports_chitragupt"] for d in pd["destinations"])
+        cc = pd["coverage_counts"]
+        assert cc["has_curated_landmarks"] == 50
+        assert cc["has_extended_attractions"] == 20
+        assert cc["has_curated_food_catalog"] == 20
+        assert cc["has_local_hero_image"] == 20
+        assert all(
+            d["supports_within_city"]
+            and d["supports_multi_destination"]
+            and d["supports_live_replanning"]
+            and d["supports_chitragupt"]
+            and d["has_curated_landmarks"]
+            for d in pd["destinations"]
+        )
+        missing_food_orig = sorted(
+            d["id"] for d in pd["destinations"] if d["is_original_twenty"] and not d["has_curated_food_catalog"]
+        )
+        assert missing_food_orig == ["manali", "pondicherry", "srinagar"]
 
     # Alias checks across original 20 + new 30
     for q, expected_id in [

@@ -75,7 +75,7 @@ existing checkpoints.
 
 ## Microsoft references
 
-The archived upstream reference is organized under [docs/references/microsoft-agent-framework/](../../../docs/references/microsoft-agent-framework/README.md) (losslessly split from the former root `agent-framework.md`). The implementation follows the Python APIs in these upstream materials.
+The concise upstream summary and official source links are organized under [docs/references/microsoft-agent-framework/README.md](../../../docs/references/microsoft-agent-framework/README.md). The implementation follows the Python APIs in these upstream materials.
 
 - [Framework package and Python requirements](https://pypi.org/project/agent-framework-core/1.26.0/)
 - [Agent and MCP tool integration](https://learn.microsoft.com/en-us/agent-framework/agents/tools/local-mcp-tools)

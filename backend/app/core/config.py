@@ -31,12 +31,13 @@ class Settings(BaseSettings):
     checkpoint_database_url: str = "postgresql://postgres@127.0.0.1:5432/travel_genie"
 
     # Separate PostgreSQL Catalog & Booking DB (travel modes, hotels, food, passenger forms, tickets).
+    # No hardcoded password defaults — configure CATALOG_DB_PASSWORD / CATALOG_DATABASE_URL via .env.
     catalog_db_host: str = "127.0.0.1"
     catalog_db_port: int = 5432
     catalog_db_name: str = "travel_genie_catalog"
     catalog_db_user: str = "tg_catalog_admin"
-    catalog_db_password: str = "tg_catalog_pass_2026"
-    catalog_database_url: str = "postgresql+psycopg://tg_catalog_admin:tg_catalog_pass_2026@127.0.0.1:5432/travel_genie_catalog"
+    catalog_db_password: SecretStr | None = None
+    catalog_database_url: SecretStr | None = None
 
     attraction_provider: Literal["mock", "google", "serpapi"] = "mock"
     hotel_provider: Literal["mock", "serpapi"] = "mock"
@@ -104,6 +105,45 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def validate_production_settings() -> None:
+    """Fail fast in production if required secrets or secure URLs are missing (never logs values)."""
+    if settings.environment.strip().lower() not in ("production", "prod"):
+        return
+    missing: list[str] = []
+    if not settings.catalog_database_url or not settings.catalog_database_url.get_secret_value().strip():
+        missing.append("CATALOG_DATABASE_URL")
+    if not settings.chitragupt_guest_session_secret or not settings.chitragupt_guest_session_secret.get_secret_value().strip():
+        missing.append("CHITRAGUPT_GUEST_SESSION_SECRET")
+    if settings.razorpay_mode == "live" and settings.razorpay_allow_live_mode:
+        if not settings.razorpay_key_id or not settings.razorpay_key_id.strip():
+            missing.append("RAZORPAY_API_KEY")
+        if not settings.razorpay_key_secret or not settings.razorpay_key_secret.get_secret_value().strip():
+            missing.append("RAZORPAY_KEY_SECRET")
+        if not settings.razorpay_webhook_secret or not settings.razorpay_webhook_secret.get_secret_value().strip():
+            missing.append("RAZORPAY_WEBHOOK_SECRET")
+    if settings.llm_provider == "gemini" and (
+        not settings.gemini_api_key or not settings.gemini_api_key.get_secret_value().strip()
+    ):
+        missing.append("GEMINI_API_KEY")
+    if settings.llm_provider == "groq" and (
+        not settings.groq_api_key or not settings.groq_api_key.get_secret_value().strip()
+    ):
+        missing.append("GROQ_API_KEY")
+    if settings.attraction_provider == "google" and (
+        not settings.google_maps_api_key or not settings.google_maps_api_key.get_secret_value().strip()
+    ):
+        missing.append("GOOGLE_MAPS_API_KEY")
+    if settings.routes_provider == "ors" and (
+        not settings.ors_api_key or not settings.ors_api_key.get_secret_value().strip()
+    ):
+        missing.append("ORS_API_KEY")
+    if missing:
+        raise RuntimeError(
+            "Production startup blocked — missing required secret environment variable(s): "
+            + ", ".join(missing)
+        )
 
 
 def provider_readiness() -> dict[str, object]:
