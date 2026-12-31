@@ -11,7 +11,6 @@ from typing import Any, Literal
 
 from app.data.destinations import resolve_destination_name
 from app.db.catalog_db import (
-    TWENTY_CITIES,
     query_food_cafes,
     query_hotels,
     query_travel_modes,
@@ -76,7 +75,7 @@ def pick_best_transport(
                 "subtitle": "AC 3-Tier • Reserved Berths",
                 "duration": "6h 15m",
                 "priceInr": 680 * max(1, travellers),
-                "imageUrl": f"/cities/{destination.lower()}/place-1.jpg",
+                "imageUrl": f"/cities/{destination.lower()}/place-1.webp",
                 "mode": "RAIL",
                 "providerName": "IRCTC Railways",
                 "serviceCode": "3A-AC",

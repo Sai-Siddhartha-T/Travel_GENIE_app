@@ -18,15 +18,16 @@ export interface CitySceneConfig {
   artist: string;
 }
 
-const heroModules = import.meta.glob<string>("../../../assets/cities/*/hero.jpg", {
+const heroModules = import.meta.glob<string>("../../../assets/cities/*/hero.{webp,jpg}", {
   import: "default",
 });
 
 export async function loadCityHeroImage(cityId: string): Promise<string | null> {
   const city = getCityById(cityId);
   if (!city) return null;
-  const key = `../../../assets/cities/${city.heroImage}`;
-  const loader = heroModules[key];
+  const webpKey = `../../../assets/cities/${city.heroImage.replace(/\.jpg$/i, ".webp")}`;
+  const jpgKey = `../../../assets/cities/${city.heroImage}`;
+  const loader = heroModules[webpKey] ?? heroModules[jpgKey];
   if (!loader) return null;
   return loader();
 }

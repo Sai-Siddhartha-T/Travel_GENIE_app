@@ -1,28 +1,30 @@
-# Microsoft Agent Framework — Archived Reference Index
+# Microsoft Agent Framework — Concise Reference Summary
 
-This directory contains the **losslessly split** upstream reference originally stored in the monolithic root file `agent-framework.md` (`39,143` lines, `1,427,163` bytes, SHA-256: `1611bb938af2048d6828b54d64135b36adc225995cc393a90beafc03cceea063`).
+> **Provenance & Licensing Notice:** The former `39,143`-line (`1.36 MiB`) verbatim copy of Microsoft Learn documentation (`agent-framework.md` and split chapters `01–08`) has been replaced with this concise technical summary and official source links to avoid redistributing third-party documentation inside this repository.
 
-> **Note:** These files are **archived third-party reference documentation** from Microsoft Learn — they are preserved verbatim without silent truncation or rewriting. Concatenating chapters `01` through `08` reproduces the original `agent-framework.md` byte-for-byte.
+## Why It Matters to Travel-Genie
 
-For **Travel-Genie's own** architecture decisions, evaluations, and runtime documentation, see:
+Travel-Genie's **production runtime** uses **LangGraph 1.2 + bounded AutoGen AgentChat 0.7.5 + MCP 2.3 + OR-Tools CP-SAT**. Microsoft Agent Framework is evaluated strictly as an **isolated POC and benchmark adapter**:
 
-- [Root README](../../../README.md)
-- [Architecture Decisions](../../ARCHITECTURE-DECISIONS.md)
-- [Framework Evaluation](../../FRAMEWORK-EVALUATION.md)
-- [AutoGen Evaluation](../../AUTOGEN-EVALUATION.md)
-- [CrewAI Evaluation](../../CREWAI-EVALUATION.md)
-- [Real-LLM Evaluation](../../REAL-LLM-EVALUATION.md)
-- [Microsoft Agent Framework POC README](../../../backend/framework_pocs/microsoft_agent_framework/README.md)
+- POC: [backend/framework_pocs/microsoft_agent_framework/README.md](../../../backend/framework_pocs/microsoft_agent_framework/README.md)
+- Evaluation comparison: [docs/FRAMEWORK-EVALUATION.md](../../FRAMEWORK-EVALUATION.md)
+- Orchestration decision: [docs/ORCHESTRATION-DECISION.md](../../ORCHESTRATION-DECISION.md)
 
-## Chapters
+## Key Architectural Concepts (Summary)
 
-| File | Topic Scope | Original Lines | Lines | Size |
-| :--- | :--- | :---: | ---: | ---: |
-| [01-overview-agents-middleware-sessions.md](01-overview-agents-middleware-sessions.md) | Overview, Agents, Middleware, Sessions & Skills | `L1–L9882` | 9,882 | 368.8 KiB |
-| [02-harness-and-workflow-capabilities.md](02-harness-and-workflow-capabilities.md) | Agent Harness & Workflow Capabilities | `L9883–L13614` | 3,732 | 128.5 KiB |
-| [03-mcp-tools-and-shell-integrations.md](03-mcp-tools-and-shell-integrations.md) | MCP Tool Integration & Shell Isolation | `L13615–L18583` | 4,969 | 176.7 KiB |
-| [04-memory-ag-ui-and-devui.md](04-memory-ag-ui-and-devui.md) | Memory Tools, AG-UI, DevUI & Durable Hosting | `L18584–L23135` | 4,552 | 173.9 KiB |
-| [05-hosting-hitl-and-a2a.md](05-hosting-hitl-and-a2a.md) | Hosting Models, Human-in-the-Loop & A2A | `L23136–L27728` | 4,593 | 188.4 KiB |
-| [06-autogen-comparison-and-orchestration.md](06-autogen-comparison-and-orchestration.md) | AutoGen Comparison, GraphFlow & Observability | `L27729–L29312` | 1,584 | 55.7 KiB |
-| [07-semantic-kernel-migration.md](07-semantic-kernel-migration.md) | Semantic Kernel Migration & MCP 2.x Changes | `L29313–L34104` | 4,792 | 154.2 KiB |
-| [08-api-migration-and-changelog.md](08-api-migration-and-changelog.md) | API Options Migration & Changelog | `L34105–L39143` | 5,039 | 147.5 KiB |
+| Concept | Summary |
+| :--- | :--- |
+| **Agents vs. Workflows** | Use agents for open-ended tool use and conversation; use graph/functional workflows when step order, durability, and human review boundaries must be explicit. |
+| **Sessions & Memory** | Stateful agent sessions and context providers carry multi-turn context across invocations without duplicating conversation payloads. |
+| **MCP Tool Integration** | Supports local stdio and streamable HTTP MCP servers with typed tool definitions and approval hooks (SDK 2.x lifecycle). |
+| **Checkpointing & HITL** | Workflows checkpoint execution state between steps so runs can pause for human approval/plan review and resume reliably. |
+| **Hosting & Interop** | Supports self-hosted ASP.NET/FastAPI services, durable execution patterns, AG-UI streaming clients, DevUI testing, and Agent-to-Agent (A2A) endpoints. |
+| **Relation to AutoGen / SK** | Successor unifying AutoGen's multi-agent patterns with Semantic Kernel's middleware, typing, and telemetry. |
+
+## Official Upstream Sources
+
+- [Microsoft Agent Framework Documentation (Microsoft Learn)](https://learn.microsoft.com/en-us/agent-framework/)
+- [Local MCP Tools Integration](https://learn.microsoft.com/en-us/agent-framework/agents/tools/local-mcp-tools)
+- [Workflow Checkpoints](https://learn.microsoft.com/en-us/agent-framework/workflows/checkpoints)
+- [PyPI: `agent-framework-core`](https://pypi.org/project/agent-framework-core/)
+- [GitHub: `microsoft/agent-framework`](https://github.com/microsoft/agent-framework)

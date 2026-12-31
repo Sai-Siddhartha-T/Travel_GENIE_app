@@ -27,5 +27,9 @@ python-dotenv>=1,<2
 pytest==9.2.0
 httpx==0.28.1
 
+# Voice OS & vector catalog support
+google-genai==3.7.0
+pgvector==0.5.1
+
 # Independent deterministic itinerary optimizer (protobuf 5.x compatible)
 ortools==9.12.4544

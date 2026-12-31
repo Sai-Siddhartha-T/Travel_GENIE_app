@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.db.catalog_db import (
-    TWENTY_CITIES,
+    CANONICAL_DESTINATIONS,
     get_booking_state_for_trip,
     query_food_cafes,
     query_hotels,
@@ -109,7 +109,7 @@ def list_catalog_food(city: str = Query(..., min_length=2)) -> dict[str, Any]:
 
 def _resolve_iata(city: str) -> str:
     lower = city.strip().lower()
-    for c in TWENTY_CITIES:
+    for c in CANONICAL_DESTINATIONS:
         if c["name"].lower() == lower or c["id"].lower() == lower:
             return c["code"]
     return lower[:3].upper() or "DEL"

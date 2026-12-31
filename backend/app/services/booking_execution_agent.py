@@ -220,18 +220,18 @@ class BookingExecutionAgent:
 
         total_inr = int(form_row["total_amount_inr"])
         amount_paise = max(100, total_inr * 100)
-        key_id = (settings.razorpay_key_id or "rzp_test_travelgenie").strip()
+        key_id = (settings.razorpay_key_id or "").strip()
         key_secret = (
             settings.razorpay_key_secret.get_secret_value().strip()
             if settings.razorpay_key_secret
-            else "sandbox_secret"
+            else ""
         )
 
         order_id = f"order_{uuid4().hex[:14]}"
         razorpay_source = "sandbox_simulated"
 
-        # Attempt real Razorpay Test-Mode Order API call when test keys are configured
-        if key_id.startswith("rzp_test_") and key_secret and key_secret != "sandbox_secret":
+        # Attempt real Razorpay Test-Mode Order API call only when explicit test keys are configured
+        if key_id.startswith("rzp_test_") and key_secret:
             try:
                 with httpx.Client(timeout=settings.razorpay_timeout_seconds) as client:
                     resp = client.post(

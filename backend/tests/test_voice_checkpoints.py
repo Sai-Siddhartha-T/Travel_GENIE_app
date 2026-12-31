@@ -184,7 +184,7 @@ def test_multilingual_hinglish_code_switching_with_emotion() -> None:
 
 def test_all_20_cities_and_frontend_aliases_supported() -> None:
     """Every backend catalog city AND every frontend Discover OS city alias resolves cleanly with landmarks, hotels, food, transport & day plans."""
-    from app.db.catalog_db import TWENTY_CITIES, query_food_cafes, query_hotels, query_travel_modes
+    from app.db.catalog_db import CANONICAL_DESTINATIONS, query_food_cafes, query_hotels, query_travel_modes
     from app.db.city_landmarks import get_curated_landmarks_for_city
     from app.tools.planner_mcp_server import (
         build_auto_filled_day_places,
@@ -194,8 +194,8 @@ def test_all_20_cities_and_frontend_aliases_supported() -> None:
         resolve_city_name,
     )
 
-    assert len(TWENTY_CITIES) == 50
-    original_twenty = TWENTY_CITIES[:20]
+    assert len(CANONICAL_DESTINATIONS) == 50
+    original_twenty = CANONICAL_DESTINATIONS[:20]
     for idx, c in enumerate(original_twenty):
         city = c["name"]
         nxt = original_twenty[(idx + 1) % 20]["name"]

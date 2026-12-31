@@ -28,7 +28,7 @@ import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
 import type { ItineraryProposal, TripResponse } from "../../../types/api";
 import type { RankedOptionItem } from "./DecisionIntelligencePanel";
 
-/** Builds an Ola Web Deep Link following d:\Travel-Genie\ola_deep_link.txt parameters. */
+/** Builds an Ola Web Deep Link following docs/integrations/ola-deep-links.md parameters. */
 function buildOlaWebDeepLink({
   pickupName,
   dropName,
@@ -562,7 +562,7 @@ export function MobilityAndBookingDock({
                 key={h.id}
                 className="overflow-hidden rounded-xl border border-white/60 bg-white/15 text-xs ring-1 ring-slate-950/10"
               >
-                <img src={h.image_url} alt={h.hotel_name} className="h-28 w-full object-cover" />
+                <img src={h.image_url} alt={h.hotel_name} loading="lazy" decoding="async" className="h-28 w-full object-cover" />
                 <div className="space-y-1 p-3">
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-bold text-ink">{h.hotel_name}</p>
@@ -678,7 +678,7 @@ export function MobilityAndBookingDock({
                   rel="noopener noreferrer"
                   className="overflow-hidden rounded-xl border border-white/60 bg-white/15 text-xs ring-1 ring-slate-950/10 transition-all hover:border-accent"
                 >
-                  <img src={f.image_url} alt={f.name} className="h-24 w-full object-cover" />
+                  <img src={f.image_url} alt={f.name} loading="lazy" decoding="async" className="h-24 w-full object-cover" />
                   <div className="space-y-1 p-3">
                     <div className="flex items-start justify-between gap-2">
                       <p className="font-bold text-ink">{f.name}</p>
