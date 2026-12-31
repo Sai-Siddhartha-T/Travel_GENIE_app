@@ -146,13 +146,13 @@ export function LandingPage() {
     });
   }, [searchQuery, selectedCategory]);
 
-  const activeScene = getCitySceneConfig(
+  const activeCity =
     planningMode === "within_city"
-      ? withinCity.id
+      ? withinCity
       : planningMode === "multi_destination"
-      ? (multiCities[0]?.id ?? origin.id)
-      : (destination ?? origin).id
-  );
+      ? (multiCities[0] ?? origin)
+      : (destination ?? origin);
+  const activeScene = getCitySceneConfig(activeCity.id);
 
   const handlePlanTrip = () => {
     if (planningMode === "within_city") {
@@ -343,12 +343,15 @@ export function LandingPage() {
       )}
 
       {/* Foreground Glass Travel OS Controls */}
-      <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-6 py-7 sm:px-8">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-3">
+      <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-4 py-6 sm:px-8 sm:py-7">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2">
+          <p className="hidden rounded-full border border-white/15 bg-stone-950/55 px-3 py-1 text-[10px] font-medium text-white/85 backdrop-blur-md sm:inline-flex">
+            {activeCity.name} ({activeScene?.artist ?? "Travel-Genie"} • {activeScene?.license ?? "Licensed"})
+          </p>
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-stone-950/70 px-4 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-stone-800/80"
+            className="ms-auto inline-flex items-center gap-2 rounded-full border border-white/15 bg-stone-950/70 px-4 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-stone-800/80"
           >
             <Layers className="h-3.5 w-3.5 text-emerald-400" />
             {drawerOpen ? t.closeMatrix : t.browseCities}
@@ -357,7 +360,7 @@ export function LandingPage() {
 
         <div
           ref={heroContentRef}
-          className={`pointer-events-auto my-auto space-y-5 py-6 ${showBottomCards ? "pb-48 md:pb-52" : ""}`}
+          className={`pointer-events-auto my-4 space-y-4 py-2 sm:my-auto sm:space-y-5 sm:py-6 ${showBottomCards ? "pb-24 sm:pb-64 md:pb-52" : ""}`}
         >
           <div className="tg-glass-card mx-auto w-full max-w-4xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
             <div className="hero-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
@@ -455,15 +458,16 @@ export function LandingPage() {
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="os-origin"
-                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-950"
                 >
                   {t.origin} ({CITIES.length})
                 </label>
                 <select
                   id="os-origin"
+                  name="origin"
                   value={originId}
                   onChange={(e) => selectOrigin(e.target.value)}
-                  className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
+                  className="rounded-lg border border-white/60 bg-white/85 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
                 >
                   {CITIES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -478,7 +482,7 @@ export function LandingPage() {
                 onClick={swapCities}
                 disabled={!destinationId}
                 aria-label="Swap origin and destination"
-                className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-lg border border-white/60 bg-white/80 text-slate-900 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-[42px] w-[42px] items-center justify-center justify-self-center rounded-lg border border-white/60 bg-white/85 text-slate-900 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40 md:justify-self-auto"
               >
                 <ArrowLeftRight className="h-4 w-4" />
               </button>
@@ -486,15 +490,16 @@ export function LandingPage() {
               <div className="flex flex-col gap-1">
                 <label
                   htmlFor="os-dest"
-                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-950"
                 >
                   {t.destination} ({CITIES.length})
                 </label>
                 <select
                   id="os-dest"
+                  name="destination"
                   value={destinationId ?? ""}
                   onChange={(e) => selectDestination(e.target.value || null)}
-                  className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
+                  className="rounded-lg border border-white/60 bg-white/85 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
                 >
                   <option value="">Select destination...</option>
                   {CITIES.filter((c) => c.id !== originId).map((c) => (
@@ -625,12 +630,14 @@ export function LandingPage() {
                   <div className="relative max-w-sm flex-1">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
                     <input
+                      id="os-city-search"
+                      name="city-search"
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={`Filter ${CITIES.length} Indian cities...`}
                       aria-label={`Filter ${CITIES.length} Indian cities`}
-                      className="w-full rounded-lg border border-white/15 bg-stone-900 py-2 pl-9 pr-3 text-sm text-white placeholder:text-white/45 focus:border-emerald-400 focus:outline-none"
+                      className="w-full rounded-lg border border-white/25 bg-stone-900/90 py-2 pl-9 pr-3 text-sm text-white placeholder:text-white/60 focus:border-emerald-400 focus:outline-none"
                     />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -639,10 +646,10 @@ export function LandingPage() {
                         key={cat}
                         type="button"
                         onClick={() => setSelectedCategory(selectedCategory === cat ? null : cat)}
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                           selectedCategory === cat
-                            ? "bg-accent text-white"
-                            : "bg-white/10 text-white/75 hover:text-white"
+                            ? "bg-emerald-800 text-white shadow-sm"
+                            : "bg-stone-950/70 text-white/90 hover:bg-stone-900 hover:text-white"
                         }`}
                       >
                         {cat}
@@ -662,12 +669,12 @@ export function LandingPage() {
                       }}
                       className={`rounded-xl border p-3 text-left transition-colors ${
                         c.id === destinationId
-                          ? "border-emerald-400 bg-emerald-950/60"
-                          : "border-white/10 bg-white/5 hover:bg-white/10"
+                          ? "border-emerald-400 bg-emerald-950/80"
+                          : "border-white/20 bg-stone-950/60 hover:bg-stone-900/80"
                       }`}
                     >
                       <p className="text-sm font-semibold text-white">{c.name}</p>
-                      <p className="text-[11px] text-white/60">{c.state}</p>
+                      <p className="text-[11px] text-white/80">{c.state}</p>
                     </button>
                   ))}
                 </div>
@@ -676,8 +683,8 @@ export function LandingPage() {
           </AnimatePresence>
         </div>
 
-        <p className="text-[11px] text-white/55">
-          {origin.name} ({activeScene?.artist ?? "Travel-Genie"} • {activeScene?.license ?? "Licensed"})
+        <p className="text-[10px] font-medium text-white/75 sm:hidden">
+          {activeCity.name} ({activeScene?.artist ?? "Travel-Genie"} • {activeScene?.license ?? "Licensed"})
         </p>
       </div>
     </div>

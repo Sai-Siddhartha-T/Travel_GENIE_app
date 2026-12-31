@@ -830,13 +830,25 @@ export interface FamousPlaceAsset {
   image: string;
 }
 
+function inferLandmarkCategory(name: string, fallback: string): string {
+  const n = name.toLowerCase();
+  if (/(beach|coast|bay|sea|shore|covelong|marina|dunes)/.test(n)) return "Beaches";
+  if (/(temple|church|basilica|mosque|masjid|dargah|gurdwara|golden|ganpati|shrine|monastery|pagoda|ghat|jyotirlinga|ashram|cathedral|math|devi|kali|shiva|ram|krishna|meenakshi|tirumala|jagannath|sabarimala|mahakaleshwar|kamakhya|santhome)/.test(n)) return "Spiritual";
+  if (/(fort|palace|mahal|wada|gate|gateway|arch|tomb|memorial|stupa|tower|charminar|minar|citadel|ruins|caves|stepwell|baori|haveli|chhatri|mandap|residency|observatory|jantar mantar|victoria|raiwada|rajwada|bhavan|mahalaxmi)/.test(n)) return "Heritage";
+  if (/(museum|gallery|academy|theatre|library|bazaar|market|town|street|colony|jew|art|music|bridge|howrah|station|terminus|clock|square|circle|chowk|sabarmati|house|vidhana|soudha|rock garden)/.test(n)) return "Culture";
+  if (/(lake|sagar|falls|waterfall|garden|park|valley|peak|hill|ridge|mountain|pass|lake|backwater|island|river|forest|wildlife|sanctuary|tea|estate|meadow|point|glacier|viewpoint|botanical|lalbagh|cubbon|rohtang|solang|dal|pangong|nubra|spiti|kodai|ooty|munnar|cherrapunji|canyon|gorge|dam)/.test(n)) return "Nature";
+  if (/(trek|raft|climb|safari|zip|camp|ski|paraglid|adventure)/.test(n)) return "Adventure";
+  return fallback;
+}
+
 export function getCityFamousPlaces(city: CityRecord): FamousPlaceAsset[] {
   return city.landmarks.slice(0, 4).map((name, idx) => {
     // pondicherry/place-4 was deduplicated (SHA-256 identical to place-1); reuse place-1.webp.
     const slot = city.id === "pondicherry" && idx === 3 ? 1 : idx + 1;
+    const fallback = city.categories[idx % city.categories.length] ?? "Heritage";
     return {
       name,
-      category: city.categories[idx % city.categories.length] ?? "Heritage",
+      category: inferLandmarkCategory(name, fallback),
       image: `/cities/${city.id}/place-${slot}.webp`,
     };
   });

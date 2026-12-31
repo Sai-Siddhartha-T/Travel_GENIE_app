@@ -165,27 +165,39 @@ export function PlanTripPage() {
 
   return (
     <div className="tg-glass-scope tg-theme-page relative isolate min-h-[calc(100vh-4rem)] w-full overflow-hidden bg-stone-950 text-white">
-      {/* Edge-to-edge VFX split backdrop for Origin & Destination */}
-      <div className="pointer-events-none fixed inset-0 top-14 z-0 grid h-[calc(100vh-3.5rem)] w-full grid-cols-1 md:grid-cols-2">
-        <div className="relative h-full w-full">
+      {/* Edge-to-edge VFX backdrop adapted to the active planning mode */}
+      {planningMode === "within_city" ? (
+        <div className="pointer-events-none fixed inset-0 top-14 z-0 h-[calc(100vh-3.5rem)] w-full">
           <CityVfxStage
-            key={`plan-origin-${originCity.id}`}
-            city={originCity}
-            role="Origin"
-            fallbackHero={originHero}
-            paired
-          />
-        </div>
-        <div className="relative hidden h-full w-full border-l border-white/15 md:block">
-          <CityVfxStage
-            key={`plan-dest-${destCity.id}`}
+            key={`plan-within-${destCity.id}`}
             city={destCity}
-            role="Destination"
+            role="Explore"
             fallbackHero={destHero}
             paired
           />
         </div>
-      </div>
+      ) : (
+        <div className="pointer-events-none fixed inset-0 top-14 z-0 grid h-[calc(100vh-3.5rem)] w-full grid-cols-1 md:grid-cols-2">
+          <div className="relative h-full w-full">
+            <CityVfxStage
+              key={`plan-origin-${originCity.id}`}
+              city={originCity}
+              role="Origin"
+              fallbackHero={originHero}
+              paired
+            />
+          </div>
+          <div className="relative hidden h-full w-full border-l border-white/15 md:block">
+            <CityVfxStage
+              key={`plan-dest-${destCity.id}`}
+              city={destCity}
+              role="Destination"
+              fallbackHero={destHero}
+              paired
+            />
+          </div>
+        </div>
+      )}
 
       {/* Foreground Glass Wizard */}
       <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-6 py-7 sm:px-8">

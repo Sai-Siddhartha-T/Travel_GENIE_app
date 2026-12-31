@@ -33,8 +33,8 @@ export function AppShell() {
     <div className="flex min-h-screen flex-col bg-stone-950 text-slate-900">
       <header className="tg-glass-card sticky top-0 z-30 border-b border-white/60 bg-white/20 text-slate-950 shadow-[inset_0_-1px_0_rgba(15,23,42,0.12),0_4px_20px_rgba(15,23,42,0.1)] backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <Link to="/" className="flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-950">
-            <Compass className="h-5 w-5 text-emerald-900" />
+          <Link to="/" className="flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-950">
+            <Compass className="h-5 w-5 shrink-0 text-emerald-900" />
             <span>Travel-Genie</span>
           </Link>
 
@@ -61,10 +61,12 @@ export function AppShell() {
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/40 bg-white/25 px-2.5 py-1 text-xs text-slate-950 backdrop-blur-sm">
               <Globe className="h-3.5 w-3.5 text-emerald-900" />
               <select
+                id="tg-lang-select"
+                name="language"
                 aria-label="Select UI language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as LanguageCode)}
-                className="bg-transparent text-xs font-bold text-slate-950 focus:outline-none"
+                className="max-w-[140px] bg-transparent text-xs font-bold text-slate-950 focus:outline-none sm:max-w-none"
               >
                 {SUPPORTED_LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code} className="bg-white text-slate-900">
@@ -77,7 +79,7 @@ export function AppShell() {
 
           <button
             type="button"
-            className="inline-flex items-center justify-center rounded-lg p-2 text-slate-700 hover:bg-white/60 hover:text-slate-950 md:hidden"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-white/50 bg-white/30 p-2 text-slate-950 hover:bg-white/60 md:hidden"
             aria-label="Toggle navigation menu"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}

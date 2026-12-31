@@ -322,7 +322,13 @@ export function ChitraguptDock() {
                 aria-label="Message Chitragupt"
                 className="min-h-[36px] flex-1 rounded-lg border border-white/60 bg-white/30 px-3 py-2 text-xs font-semibold text-slate-950 placeholder:text-slate-800 focus:border-emerald-900 focus:outline-none"
               />
-              <Button type="submit" variant="primary" size="sm" disabled={!draft.trim() || state === "executing_task"}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                aria-label="Send command"
+                disabled={!draft.trim() || state === "executing_task"}
+              >
                 <Send className="h-3.5 w-3.5" />
               </Button>
             </div>
