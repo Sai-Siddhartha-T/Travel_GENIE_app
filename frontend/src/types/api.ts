@@ -88,7 +88,8 @@ export interface TripResponse {
   trip_id: string;
   workflow_id: string;
   status: string;
-  origin: string;
+  trip_mode?: string;
+  origin: string | null;
   destination: string;
   departure_date: string;
   return_date: string;

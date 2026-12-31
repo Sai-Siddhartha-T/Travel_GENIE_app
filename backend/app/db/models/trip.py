@@ -34,8 +34,11 @@ class Trip(Base):
         nullable=False,
     )
     status: Mapped[str] = mapped_column(String(64), nullable=False)
-    origin: Mapped[str] = mapped_column(String(255), nullable=False)
+    trip_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="city_to_city")
+    origin: Mapped[str | None] = mapped_column(String(255), nullable=True)
     destination: Mapped[str] = mapped_column(String(255), nullable=False)
+    current_itinerary_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_approved_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     departure_date: Mapped[date] = mapped_column(Date, nullable=False)
     return_date: Mapped[date] = mapped_column(Date, nullable=False)
     travellers: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -254,6 +254,7 @@ async def get_trip(
         trip_id=trip.id,
         workflow_id=run.workflow_id,
         status=trip.status,
+        trip_mode=getattr(trip, "trip_mode", "city_to_city"),
         origin=trip.origin,
         destination=trip.destination,
         departure_date=trip.departure_date,
@@ -595,7 +596,7 @@ async def discover_trip_hotels(
         _require_trip_access(request, trip)
         run = await _get_run_for_trip(session, trip)
         travel_req = TravelRequest(
-            origin=trip.origin,
+            origin=trip.origin or trip.destination,
             destination=trip.destination,
             departure_date=trip.departure_date,
             return_date=trip.return_date,
@@ -703,7 +704,7 @@ async def discover_trip_restaurants(
         _require_trip_access(request, trip)
         run = await _get_run_for_trip(session, trip)
         travel_req = TravelRequest(
-            origin=trip.origin,
+            origin=trip.origin or trip.destination,
             destination=trip.destination,
             departure_date=trip.departure_date,
             return_date=trip.return_date,
@@ -798,7 +799,7 @@ async def search_trip_transport(
         _require_trip_access(request, trip)
         run = await _get_run_for_trip(session, trip)
         travel_req = TravelRequest(
-            origin=trip.origin,
+            origin=trip.origin or trip.destination,
             destination=trip.destination,
             departure_date=trip.departure_date,
             return_date=trip.return_date,

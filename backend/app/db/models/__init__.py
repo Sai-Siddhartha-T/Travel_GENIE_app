@@ -20,6 +20,13 @@ from app.db.models.itinerary_version import ItineraryVersion
 from app.db.models.pending_modification import PendingModification
 from app.db.models.planned_visit import PlannedVisit
 from app.db.models.trip import Trip
+from app.db.models.trip_extensions import (
+    ActivityProgress,
+    ReplanningChange,
+    ReplanningRequest,
+    TripDestination,
+    TripProgress,
+)
 from app.db.models.trip_attraction import TripAttraction
 from app.db.models.trip_candidate import TripHospitalityCandidate
 from app.db.models.trip_transport import TripTransportCandidate
@@ -28,6 +35,7 @@ from app.db.models.workflow_registry import WorkflowRegistry
 from app.db.models.workflow_run import WorkflowRun
 
 __all__ = [
+    "ActivityProgress",
     "AgentExecution",
     "BookingAttempt",
     "BookingAuditEvent",
@@ -48,7 +56,11 @@ __all__ = [
     "ItineraryVersion",
     "PendingModification",
     "PlannedVisit",
+    "ReplanningChange",
+    "ReplanningRequest",
     "Trip",
+    "TripDestination",
+    "TripProgress",
     "TripAttraction",
     "TripHospitalityCandidate",
     "TripTransportCandidate",

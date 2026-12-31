@@ -65,7 +65,7 @@ const EN: TranslationKeys = {
   closeMatrix: "Close City Matrix",
   planYourTrip: "Plan Your Trip",
   planSubtitle:
-    "Configure your dates, travellers, budget, hotel, and day-wise places to launch deterministic itinerary optimization.",
+    "Choose your dates, travellers, budget, stay, and daily places to build your complete plan.",
   stepCities: "Cities",
   stepDates: "Dates",
   stepTravellers: "Travellers",

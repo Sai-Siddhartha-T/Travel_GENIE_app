@@ -29,3 +29,8 @@ class TripWorkflowState(TypedDict, total=False):
     thinking_level: str | None
     task_complexity: float | None
     task_type: str | None
+    trip_mode: str | None
+    destinations: list[dict] | None
+    replan_context: dict | None
+    locked_visits: list[dict] | None
+    destination_coverage: dict | None

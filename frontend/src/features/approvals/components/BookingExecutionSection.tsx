@@ -108,7 +108,8 @@ export function BookingExecutionSection({
 
   const catalogTravelQuery = useQuery({
     queryKey: ["approvals-catalog-travel", trip.origin, trip.destination],
-    queryFn: () => getCatalogTravelModes(trip.origin, trip.destination),
+    queryFn: () => getCatalogTravelModes(trip.origin || trip.destination, trip.destination),
+    enabled: Boolean(trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -244,7 +245,7 @@ export function BookingExecutionSection({
         nights,
         traveller_details: {
           ...formState,
-          origin: trip.origin,
+          origin: trip.origin || trip.destination,
           destination: trip.destination,
           cabin_class: chosenTravel.cabinClass || chosenTravel.subtitle || "Standard",
           departure_time: chosenTravel.departureTime || "10:30",
@@ -266,7 +267,7 @@ export function BookingExecutionSection({
       return completeTripRazorpayPayment(trip.trip_id, {
         order_id: razorpayOrder.order_id,
         payment_method: paymentMethod,
-        origin: trip.origin,
+        origin: trip.origin || trip.destination,
         destination: trip.destination,
         departure_date: trip.departure_date,
         return_date: trip.return_date,

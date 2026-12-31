@@ -19,6 +19,7 @@ from app.api.errors import (  # noqa: E402
     validation_error_handler,
 )
 from app.api.middleware import RequestContextMiddleware  # noqa: E402
+from app.api.platform_routes import platform_router  # noqa: E402
 from app.api.routes import router  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
@@ -68,3 +69,4 @@ app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(RequestValidationError, validation_error_handler)
 app.add_exception_handler(Exception, unhandled_error_handler)
 app.include_router(router)
+app.include_router(platform_router)

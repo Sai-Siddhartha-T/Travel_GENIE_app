@@ -5,6 +5,7 @@ from mcp.server import MCPServer
 from pydantic import Field
 
 from app.core.config import settings
+from app.data.destinations import get_landmarks_for_destination, resolve_destination
 from app.schemas.attraction import Attraction, AttractionSearchResult, OpeningHoursResult
 from app.schemas.hospitality import RestaurantCandidate
 from app.schemas.transport import TransportSearchCriteria, TransportSearchResponse
@@ -82,8 +83,13 @@ async def search_attractions(destination: Annotated[str, Field(min_length=1, max
             raise
 
     if not is_explicit_mock:
-        city_key = destination.strip().casefold()
-        catalog = CITY_FAMOUS_ATTRACTIONS.get(city_key, [])
+        spec = resolve_destination(destination)
+        city_key = (spec.id if spec else destination.strip().casefold())
+        catalog = list(CITY_FAMOUS_ATTRACTIONS.get(city_key, []))
+        if not catalog and spec is not None:
+            catalog = list(CITY_FAMOUS_ATTRACTIONS.get(spec.name.casefold(), []))
+        if not catalog:
+            catalog = get_landmarks_for_destination(destination)
         seen_names = {" ".join(a.name.casefold().split()) for a in live_attractions}
         for raw in catalog:
             norm = " ".join(str(raw["name"]).casefold().split())

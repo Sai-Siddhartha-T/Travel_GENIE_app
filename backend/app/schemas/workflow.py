@@ -36,7 +36,8 @@ class TripResponse(BaseModel):
     trip_id: UUID
     workflow_id: UUID
     status: str
-    origin: str
+    trip_mode: str = "city_to_city"
+    origin: str | None = None
     destination: str
     departure_date: date
     return_date: date

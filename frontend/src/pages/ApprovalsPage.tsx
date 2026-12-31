@@ -248,7 +248,9 @@ export function ApprovalsPage() {
                   className="w-full"
                   onClick={() =>
                     navigate(
-                      `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                      trip.origin
+                        ? `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                        : `/plan?mode=within_city&destination=${encodeURIComponent(trip.destination)}`
                     )
                   }
                 >
@@ -299,7 +301,9 @@ export function ApprovalsPage() {
                   className="w-full"
                   onClick={() =>
                     navigate(
-                      `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                      trip.origin
+                        ? `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
+                        : `/plan?mode=within_city&destination=${encodeURIComponent(trip.destination)}`
                     )
                   }
                 >

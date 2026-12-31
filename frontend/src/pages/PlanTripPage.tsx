@@ -8,6 +8,12 @@ import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
+import {
+  MultiDestinationPlannerCard,
+  PlanningModeSwitcher,
+  WithinCityPlannerCard,
+  type PlanningMode,
+} from "../features/trips/components/PlanningModesPanel";
 import { TripWizard } from "../features/trips/components/TripWizard";
 import { WorkflowProgress } from "../features/trips/components/WorkflowProgress";
 import { useI18n } from "../i18n/translations";
@@ -18,6 +24,12 @@ export function PlanTripPage() {
   const navigate = useNavigate();
   const initialOrigin = searchParams.get("origin") ?? "Pune";
   const initialDestination = searchParams.get("destination") ?? "Hyderabad";
+  const initialModeParam = searchParams.get("mode");
+  const [planningMode, setPlanningMode] = useState<PlanningMode>(
+    initialModeParam === "within_city" || initialModeParam === "multi_destination"
+      ? initialModeParam
+      : "city_to_city"
+  );
   const [createdTripId, setCreatedTripId] = useState<string | null>(null);
   const [activeOriginName, setActiveOriginName] = useState(initialOrigin);
   const [activeDestName, setActiveDestName] = useState(initialDestination);
@@ -130,7 +142,7 @@ export function PlanTripPage() {
               <Compass className="h-3.5 w-3.5 text-emerald-400" />
               <span>Plan & Launch</span>
               <span className="text-white/40">|</span>
-              <span className="text-white/75">OR-Tools CP-SAT Optimization</span>
+              <span className="text-white/75">Smart Trip Planner</span>
             </div>
           </div>
         </div>
@@ -142,39 +154,49 @@ export function PlanTripPage() {
             </div>
           ) : (
             <>
-              <div
-                ref={headerRef}
-                className="tg-glass-card mx-auto max-w-3xl space-y-2 rounded-2xl border border-white/60 bg-white/25 px-6 py-4 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md sm:text-left"
-              >
-                <div className="plan-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900 sm:justify-start">
-                  <MapPin className="h-3.5 w-3.5" />
-                  <span>
-                    {originCity.name}, {originCity.state}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                  <span>
-                    {destCity.name}, {destCity.state}
-                  </span>
-                </div>
-                <h1 className="plan-stagger font-display text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
-                  {t.planYourTrip}: {originCity.name} to {destCity.name}
-                </h1>
-                <p className="plan-stagger text-sm font-medium leading-relaxed text-slate-950">
-                  {t.planSubtitle}
-                </p>
-              </div>
+              <PlanningModeSwitcher mode={planningMode} onChange={setPlanningMode} />
 
-              <TripWizard
-                initialOrigin={initialOrigin}
-                initialDestination={initialDestination}
-                externalDraft={planDraft}
-                autoFillNonce={autoFillPlacesNonce}
-                downloadNonce={downloadPlanNonce}
-                isSubmitting={mutation.isPending}
-                submitError={mutation.error ? mutation.error.message : null}
-                onSubmit={(payload) => mutation.mutate(payload)}
-                onCitiesChange={handleCitiesChange}
-              />
+              {planningMode === "within_city" ? (
+                <WithinCityPlannerCard defaultCity={activeDestName || "Pune"} />
+              ) : planningMode === "multi_destination" ? (
+                <MultiDestinationPlannerCard />
+              ) : (
+                <>
+                  <div
+                    ref={headerRef}
+                    className="tg-glass-card mx-auto max-w-3xl space-y-2 rounded-2xl border border-white/60 bg-white/25 px-6 py-4 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md sm:text-left"
+                  >
+                    <div className="plan-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900 sm:justify-start">
+                      <MapPin className="h-3.5 w-3.5" />
+                      <span>
+                        {originCity.name}, {originCity.state}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <span>
+                        {destCity.name}, {destCity.state}
+                      </span>
+                    </div>
+                    <h1 className="plan-stagger font-display text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+                      {t.planYourTrip}: {originCity.name} to {destCity.name}
+                    </h1>
+                    <p className="plan-stagger text-sm font-medium leading-relaxed text-slate-950">
+                      {t.planSubtitle}
+                    </p>
+                  </div>
+
+                  <TripWizard
+                    initialOrigin={initialOrigin}
+                    initialDestination={initialDestination}
+                    externalDraft={planDraft}
+                    autoFillNonce={autoFillPlacesNonce}
+                    downloadNonce={downloadPlanNonce}
+                    isSubmitting={mutation.isPending}
+                    submitError={mutation.error ? mutation.error.message : null}
+                    onSubmit={(payload) => mutation.mutate(payload)}
+                    onCitiesChange={handleCitiesChange}
+                  />
+                </>
+              )}
             </>
           )}
         </div>

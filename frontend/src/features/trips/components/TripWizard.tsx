@@ -33,10 +33,10 @@ import { CITY_FAMOUS_PLACES } from "../../destinations/data/cityAttractions";
 type IntercityMode = "FLIGHT" | "RAIL" | "BUS" | "DRIVE";
 
 const INTERCITY_MODES: { value: IntercityMode; label: string; routeMode: TravelMode }[] = [
-  { value: "FLIGHT", label: "Flight (SerpApi Google Flights)", routeMode: "DRIVE" },
-  { value: "RAIL", label: "Railways (IRCTC Trains)", routeMode: "DRIVE" },
+  { value: "FLIGHT", label: "Flight (Live Search)", routeMode: "DRIVE" },
+  { value: "RAIL", label: "Railways (Trains)", routeMode: "DRIVE" },
   { value: "BUS", label: "Intercity Bus (AC Sleeper / Volvo)", routeMode: "DRIVE" },
-  { value: "DRIVE", label: "Car / Cab (Ola Outstation / Drive)", routeMode: "DRIVE" },
+  { value: "DRIVE", label: "Car / Cab (Outstation / Drive)", routeMode: "DRIVE" },
 ];
 
 interface BudgetHotelTemplate {

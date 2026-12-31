@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from app.data.destinations import resolve_destination_name
 from app.db.catalog_db import (
     TWENTY_CITIES,
     query_food_cafes,
@@ -43,26 +44,7 @@ CHECKPOINT_TO_STEP: dict[str, int] = {
 
 
 def resolve_city_name(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    q = raw.strip().lower()
-    aliases = {
-        "bangalore": "Bengaluru",
-        "mysore": "Mysuru",
-        "bombay": "Mumbai",
-        "calcutta": "Kolkata",
-        "madras": "Chennai",
-        "puducherry": "Pondicherry",
-    }
-    if q in aliases:
-        return aliases[q]
-    for c in TWENTY_CITIES:
-        if c["name"].lower() == q or c["id"].lower() == q or c["code"].lower() == q:
-            return str(c["name"])
-    for c in TWENTY_CITIES:
-        if q in c["name"].lower():
-            return str(c["name"])
-    return raw.strip().title()
+    return resolve_destination_name(raw)
 
 
 def pick_best_transport(

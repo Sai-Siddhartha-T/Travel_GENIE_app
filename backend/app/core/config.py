@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     # Deterministic product limits.
     max_trip_duration_days: int = 30
     max_travellers: int = 50
+    max_multi_destinations: int = Field(default=10, ge=2, le=25)
 
     # Optional observability. The application must work with tracing disabled.
     langsmith_tracing: bool = False

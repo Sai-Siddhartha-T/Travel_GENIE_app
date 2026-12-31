@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Calendar,
@@ -27,6 +27,7 @@ import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
+import { ActiveTripReplanPanel } from "../features/itinerary/components/ActiveTripReplanPanel";
 import { AttractionDetailPanel } from "../features/itinerary/components/AttractionDetailPanel";
 import { DailyItineraryPanel } from "../features/itinerary/components/DailyItineraryPanel";
 import { DecisionIntelligencePanel } from "../features/itinerary/components/DecisionIntelligencePanel";
@@ -46,6 +47,25 @@ export type TripSection = "itinerary" | "mobility" | "routes" | "assistant";
 export function CommandCentrePage({ section = "itinerary" }: { section?: TripSection }) {
   const { tripId = "" } = useParams<{ tripId: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  // Real-time SSE updates for trip replanning, progress & new itinerary versions
+  useEffect(() => {
+    if (!tripId || typeof EventSource === "undefined") return;
+    const base = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+    const es = new EventSource(`${base}/api/trips/${tripId}/events`);
+    const invalidate = () => {
+      void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
+      void queryClient.invalidateQueries({ queryKey: ["trip-itinerary", tripId] });
+      void queryClient.invalidateQueries({ queryKey: ["trip-progress", tripId] });
+    };
+    es.addEventListener("itinerary_version_updated", invalidate);
+    es.addEventListener("replanning_completed", invalidate);
+    es.addEventListener("progress_updated", invalidate);
+    return () => {
+      es.close();
+    };
+  }, [tripId, queryClient]);
 
   useEffect(() => {
     if (tripId && typeof window !== "undefined") {
@@ -106,7 +126,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   const transportQuery = useQuery({
     queryKey: ["trip-transport", tripId],
     queryFn: () => searchTripTransport(tripId, ["flight", "train", "bus"]),
-    enabled: Boolean(tripId && trip),
+    enabled: Boolean(tripId && trip && trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -128,16 +148,16 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   useQuery({
     queryKey: ["india-flights-outbound", trip?.trip_id, trip?.origin, trip?.destination, trip?.departure_date],
     queryFn: () =>
-      searchIndiaFlights(trip!.origin, trip!.destination, trip!.departure_date, trip!.travellers),
-    enabled: Boolean(tripId && trip),
+      searchIndiaFlights(trip!.origin || trip!.destination, trip!.destination, trip!.departure_date, trip!.travellers),
+    enabled: Boolean(tripId && trip && trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
   useQuery({
     queryKey: ["india-flights-return", trip?.trip_id, trip?.destination, trip?.origin, trip?.return_date],
     queryFn: () =>
-      searchIndiaFlights(trip!.destination, trip!.origin, trip!.return_date, trip!.travellers),
-    enabled: Boolean(tripId && trip),
+      searchIndiaFlights(trip!.destination, trip!.origin || trip!.destination, trip!.return_date, trip!.travellers),
+    enabled: Boolean(tripId && trip && trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -305,7 +325,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-1.5">
               <h1 className="font-display text-2xl font-bold text-ink sm:text-3xl">
-                {trip.origin} → {trip.destination}
+                {trip.origin ? `${trip.origin} → ${trip.destination}` : `Explore ${trip.destination}`}
               </h1>
               <div className="flex flex-wrap items-center gap-4 text-sm text-ink-muted">
                 <span className="inline-flex items-center gap-1.5">
@@ -328,10 +348,12 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
                   const idx = order.indexOf(section);
                   if (idx > 0) {
                     navigate(`/trips/${tripId}/${order[idx - 1]}`);
-                  } else {
+                  } else if (trip.origin) {
                     navigate(
                       `/plan?origin=${encodeURIComponent(trip.origin)}&destination=${encodeURIComponent(trip.destination)}`
                     );
+                  } else {
+                    navigate(`/plan?mode=within_city&destination=${encodeURIComponent(trip.destination)}`);
                   }
                 }}
               >
@@ -349,7 +371,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement("a");
                   a.href = url;
-                  a.download = `itinerary-${trip.origin.toLowerCase()}-${trip.destination.toLowerCase()}.json`;
+                  a.download = `itinerary-${(trip.origin || "explore").toLowerCase()}-${trip.destination.toLowerCase()}.json`;
                   a.click();
                   URL.revokeObjectURL(url);
                 }}
@@ -409,15 +431,17 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
           />
         )}
 
-        {/* PAGE 2: Day-by-Day Itinerary + Interactive Map + Day-Wise Location Card */}
+        {/* PAGE 2: Day-by-Day Itinerary + Trip Progress & Live Replanning + Map */}
         {section === "itinerary" && (
           visits.length === 0 ? (
             <EmptyState
               title="Itinerary not ready yet"
-              description={`Current workflow status: ${trip.workflow.workflow_status}.`}
+              description={`Current status: ${trip.workflow.workflow_status}.`}
             />
           ) : (
             <>
+              <ActiveTripReplanPanel tripId={tripId} selectedDay={selectedDay} />
+
               <DailyItineraryPanel
                 visits={visits}
                 routes={proposal?.routes}
@@ -454,7 +478,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
           <DecisionIntelligencePanel
             proposal={proposal}
             restaurants={restaurantsQuery.data ?? []}
-            origin={trip.origin}
+            origin={trip.origin || trip.destination}
             destination={trip.destination}
             onSelectPlace={setSelectedPlaceId}
           />

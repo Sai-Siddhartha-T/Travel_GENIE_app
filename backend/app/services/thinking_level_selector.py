@@ -33,11 +33,15 @@ UI_LABELS: dict[ThinkingLevelStr, str] = {
     "high": "Deep planning",
 }
 
-_KNOWN_CITIES = (
-    "pune", "hyderabad", "chennai", "goa", "kolkata", "bengaluru", "bangalore",
-    "jaipur", "kochi", "udaipur", "mumbai", "varanasi", "delhi", "agra",
-    "amritsar", "rishikesh", "shimla", "darjeeling", "mysuru", "mysore",
-    "ahmedabad", "jodhpur", "manali", "kerala", "ladakh", "ooty", "munnar",
+from app.data.destinations import FIFTY_DESTINATIONS
+
+_KNOWN_CITIES = tuple(
+    dict.fromkeys(
+        [d.id.casefold() for d in FIFTY_DESTINATIONS]
+        + [d.name.casefold() for d in FIFTY_DESTINATIONS]
+        + [a.casefold() for d in FIFTY_DESTINATIONS for a in d.aliases if len(a) >= 4]
+        + ["kerala", "ladakh"]
+    )
 )
 
 _GREETINGS = frozenset({

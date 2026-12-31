@@ -23,27 +23,11 @@ _INIT_LOCK = threading.Lock()
 _INITIALIZED = False
 _HAS_PGVECTOR = False
 
+from app.data.destinations import FIFTY_DESTINATIONS
+
 TWENTY_CITIES: list[dict[str, str]] = [
-    {"id": "pune", "name": "Pune", "state": "Maharashtra", "code": "PNQ"},
-    {"id": "hyderabad", "name": "Hyderabad", "state": "Telangana", "code": "HYD"},
-    {"id": "chennai", "name": "Chennai", "state": "Tamil Nadu", "code": "MAA"},
-    {"id": "goa", "name": "Goa", "state": "Goa", "code": "GOI"},
-    {"id": "kolkata", "name": "Kolkata", "state": "West Bengal", "code": "CCU"},
-    {"id": "bengaluru", "name": "Bengaluru", "state": "Karnataka", "code": "BLR"},
-    {"id": "jaipur", "name": "Jaipur", "state": "Rajasthan", "code": "JAI"},
-    {"id": "kochi", "name": "Kochi", "state": "Kerala", "code": "COK"},
-    {"id": "udaipur", "name": "Udaipur", "state": "Rajasthan", "code": "UDR"},
-    {"id": "mumbai", "name": "Mumbai", "state": "Maharashtra", "code": "BOM"},
-    {"id": "varanasi", "name": "Varanasi", "state": "Uttar Pradesh", "code": "VNS"},
-    {"id": "delhi", "name": "Delhi", "state": "Delhi NCR", "code": "DEL"},
-    {"id": "agra", "name": "Agra", "state": "Uttar Pradesh", "code": "AGR"},
-    {"id": "amritsar", "name": "Amritsar", "state": "Punjab", "code": "ATQ"},
-    {"id": "rishikesh", "name": "Rishikesh", "state": "Uttarakhand", "code": "DED"},
-    {"id": "shimla", "name": "Shimla", "state": "Himachal Pradesh", "code": "SLV"},
-    {"id": "darjeeling", "name": "Darjeeling", "state": "West Bengal", "code": "IXB"},
-    {"id": "mysuru", "name": "Mysuru", "state": "Karnataka", "code": "MYQ"},
-    {"id": "ahmedabad", "name": "Ahmedabad", "state": "Gujarat", "code": "AMD"},
-    {"id": "jodhpur", "name": "Jodhpur", "state": "Rajasthan", "code": "JDH"},
+    {"id": d.id, "name": d.name, "state": d.state, "code": d.airport_code}
+    for d in FIFTY_DESTINATIONS
 ]
 
 # Curated real-world Unsplash imagery for transport modes, hotels, and cafes

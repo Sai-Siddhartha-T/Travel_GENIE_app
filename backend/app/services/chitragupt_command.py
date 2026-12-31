@@ -64,12 +64,14 @@ from app.workflows.runtime import WorkflowRuntime
 
 logger = logging.getLogger("travel_genie.chitragupt.command")
 
-_KNOWN_CITIES = [
-    "Pune", "Hyderabad", "Chennai", "Goa", "Kolkata", "Bengaluru", "Bangalore",
-    "Jaipur", "Kochi", "Udaipur", "Mumbai", "Varanasi", "Delhi", "Agra",
-    "Amritsar", "Rishikesh", "Shimla", "Darjeeling", "Mysuru", "Mysore",
-    "Ahmedabad", "Jodhpur", "Manali", "Pondicherry", "Puducherry", "Srinagar",
-]
+from app.data.destinations import FIFTY_DESTINATIONS
+
+_KNOWN_CITIES = list(
+    dict.fromkeys(
+        [d.name for d in FIFTY_DESTINATIONS]
+        + [a.title() for d in FIFTY_DESTINATIONS for a in d.aliases if len(a) >= 4]
+    )
+)
 
 
 def _gemini_function_declarations_v1() -> list[types.FunctionDeclaration]:
@@ -340,6 +342,78 @@ async def _fallback_plan_tools(
     # Explicit "create trip" when draft ready
     if any(p in lower for p in ("create trip", "launch trip", "launch it", "confirm and launch", "create the trip")) and draft.get("origin") and draft.get("destination") and draft.get("departure_date") and draft.get("return_date"):
         plan.append(("launch_plan_and_orchestrate", {}))
+        return plan
+
+    # Active-trip replanning & progress commands
+    if any(p in lower for p in ("replan", "remaining days", "remaining itinerary", "change my remaining", "update remaining")):
+        rem_b = _extract_budget_inr(text)
+        ext_m = re.search(r"extend\D{0,12}(\d{1,2})\s*day", lower)
+        sh_m = re.search(r"shorten\D{0,12}(\d{1,2})\s*day", lower)
+        delta_d = int(ext_m.group(1)) if ext_m else (-int(sh_m.group(1)) if sh_m else None)
+        day_m = re.search(r"\bday\s*(\d{1,2})\b", lower)
+        if trip is not None and day_m and "remaining" not in lower and delta_d is None:
+            plan.append(("replan_selected_day", {"day": int(day_m.group(1)), "instruction": text, "remaining_budget_inr": rem_b}))
+            return plan
+        if trip is not None and "skip " in lower:
+            skip_city = next((c for c in _KNOWN_CITIES if c.casefold() in lower), None)
+            if skip_city:
+                plan.append(("replan_remaining_destinations", {"instruction": text, "skip_destination": skip_city, "remaining_budget_inr": rem_b}))
+                return plan
+        if trip is not None:
+            plan.append(("replan_remaining_days", {"instruction": text, "remaining_budget_inr": rem_b, "extend_or_shorten_days": delta_d}))
+            return plan
+
+    if trip is not None and any(p in lower for p in ("what changed", "compare plan", "compare version", "previous itinerary")):
+        plan.append(("compare_itinerary_versions", {"from_version": 1}))
+        return plan
+
+    if trip is not None and "restore" in lower and ("version" in lower or "plan" in lower or "original" in lower):
+        vm = re.search(r"v(?:ersion)?\s*(\d+)", lower)
+        plan.append(("restore_itinerary_version", {"version": int(vm.group(1)) if vm else 1}))
+        return plan
+
+    if trip is not None and any(p in lower for p in ("trip progress", "my progress", "remaining budget")):
+        plan.append(("calculate_remaining_trip_budget" if "budget" in lower else "get_trip_progress", {}))
+        return plan
+
+    # Multi-destination command (3+ distinct cities mentioned in one utterance)
+    ordered_cities: list[str] = []
+    seen_low: set[str] = set()
+    for c in sorted(_KNOWN_CITIES, key=len, reverse=True):
+        cl = c.casefold()
+        if re.search(rf"\b{re.escape(cl)}\b", lower) and cl not in seen_low:
+            pos = lower.index(cl)
+            seen_low.add(cl)
+            ordered_cities.append((pos, c))  # type: ignore[arg-type]
+    ordered_cities.sort(key=lambda pair: pair[0])  # type: ignore[index]
+    uniq_names = [pair[1] for pair in ordered_cities]  # type: ignore[index]
+    # Deduplicate aliases resolving to same destination ID
+    from app.data.destinations import resolve_destination as _rd
+    deduped_dests: list[str] = []
+    deduped_ids: set[str] = set()
+    for nm in uniq_names:
+        sp = _rd(nm)
+        key = sp.id if sp else nm.casefold()
+        if key not in deduped_ids:
+            deduped_ids.add(key)
+            deduped_dests.append(sp.name if sp else nm)
+
+    if len(deduped_dests) >= 3 and any(w in lower for w in ("plan", "trip", "journey", "cover", "covering", "itinerary", "multi")):
+        plan.append(("create_multi_destination_trip", {"destinations": deduped_dests, "total_budget": float(budget or 35000), "travellers": int(pax or 2)}))
+        return plan
+
+    # Single-city Within-City command (exactly 1 city + explore/sightseeing/within-city phrasing)
+    if len(deduped_dests) == 1 and not has_city_pair and any(p in lower for p in ("explore ", "sightseeing", "within city", "within-city", "day trip in", "days in ", "weekend in ")):
+        days_m = re.search(r"(\d{1,2})[\s-]*days?", lower)
+        plan.append((
+            "create_within_city_trip",
+            {
+                "destination": deduped_dests[0],
+                "days": int(days_m.group(1)) if days_m else (2 if "weekend" in lower else 3),
+                "budget": float(budget or 15000),
+                "travellers": int(pax or 2),
+            },
+        ))
         return plan
 
     # Discover OS city selection -> auto-launch into Plan & Launch Dates checkpoint

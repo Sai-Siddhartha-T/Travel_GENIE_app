@@ -2233,6 +2233,17 @@ TOOL_REGISTRY: dict[str, ToolSpec] = {
 }
 
 
+from app.services.chitragupt_platform_tools import get_platform_tool_defs
+
+
+def _register_platform_tools() -> None:
+    for td in get_platform_tool_defs():
+        TOOL_REGISTRY[td["name"]] = ToolSpec(**td)
+
+
+_register_platform_tools()
+
+
 def get_gemini_tool_declarations() -> list[dict[str, Any]]:
     return [spec.gemini_declaration() for spec in TOOL_REGISTRY.values()]
 

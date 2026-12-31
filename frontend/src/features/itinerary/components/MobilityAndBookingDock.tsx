@@ -109,7 +109,7 @@ export function MobilityAndBookingDock({
 }) {
   const { olaRideCommand } = useChitragupt();
   const olaCardRef = useRef<HTMLDivElement | null>(null);
-  const [pickupHome, setPickupHome] = useState(`Home, ${trip.origin}`);
+  const [pickupHome, setPickupHome] = useState(`Home, ${trip.origin || trip.destination}`);
   const [dropDest, setDropDest] = useState("");
   const [olaCategory, setOlaCategory] = useState("economy_sedan");
   const [olaWhen, setOlaWhen] = useState<"now" | "later">("later");
@@ -176,15 +176,15 @@ export function MobilityAndBookingDock({
   // Official 8 Indian Airlines + SerpApi Outbound / Return / Custom Flights
   const activeFlightOrigin =
     flightDir === "outbound"
-      ? trip.origin
+      ? trip.origin || trip.destination
       : flightDir === "return"
       ? trip.destination
-      : customOrigin.trim() || trip.origin;
+      : customOrigin.trim() || trip.origin || trip.destination;
   const activeFlightDest =
     flightDir === "outbound"
       ? trip.destination
       : flightDir === "return"
-      ? trip.origin
+      ? trip.origin || trip.destination
       : customDest.trim() || trip.destination;
   const activeFlightDate =
     flightDir === "return"
@@ -204,14 +204,16 @@ export function MobilityAndBookingDock({
   const outboundFlightsQuery = useQuery({
     queryKey: ["india-flights-outbound", trip.trip_id, trip.origin, trip.destination, trip.departure_date],
     queryFn: () =>
-      searchIndiaFlights(trip.origin, trip.destination, trip.departure_date, trip.travellers),
+      searchIndiaFlights(trip.origin || trip.destination, trip.destination, trip.departure_date, trip.travellers),
+    enabled: Boolean(trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
   const returnFlightsQuery = useQuery({
     queryKey: ["india-flights-return", trip.trip_id, trip.destination, trip.origin, trip.return_date],
     queryFn: () =>
-      searchIndiaFlights(trip.destination, trip.origin, trip.return_date, trip.travellers),
+      searchIndiaFlights(trip.destination, trip.origin || trip.destination, trip.return_date, trip.travellers),
+    enabled: Boolean(trip.origin),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -330,10 +332,10 @@ export function MobilityAndBookingDock({
           <div>
             <h2 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
               <Plane className="h-5 w-5 text-emerald-900" />
-              Live Flights — Official Indian Airlines & SerpApi
+              Live Flights — Official Indian Airlines & Live Search
             </h2>
             <p className="text-xs text-ink-muted">
-              Click any official airline (IndiGo, Air India, Air India Express, Akasa Air, SpiceJet, Fly91, Star Air, IndiaOne Air) to book directly on their official website, or search India flights via SerpApi.
+              Click any official airline (IndiGo, Air India, Air India Express, Akasa Air, SpiceJet, Fly91, Star Air, IndiaOne Air) to book directly on their official website, or search available flights across India.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -456,7 +458,7 @@ export function MobilityAndBookingDock({
         {/* SerpApi Google Flights Results */}
         <div className="space-y-2 border-t border-white/40 pt-3">
           <p className="text-xs font-bold uppercase tracking-wider text-ink-muted">
-            SerpApi Google Flights Feed
+            Live Flight Feed
           </p>
           {activeSerpFlights.length > 0 ? (
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -492,7 +494,7 @@ export function MobilityAndBookingDock({
             Search trains on IRCTC ↗
           </a>
         </div>
-        {trip.origin.trim().toLowerCase() === "hyderabad" && trip.destination.trim().toLowerCase() === "pune" && (
+        {Boolean(trip.origin && trip.origin.trim().toLowerCase() === "hyderabad" && trip.destination.trim().toLowerCase() === "pune") && (
           <div>
             <h3 className="font-semibold">Scheduled trains for {trip.departure_date}</h3>
             <p className="mb-3 text-xs text-ink-muted">Selected timetable services · times in IST. Check current seats on IRCTC.</p>

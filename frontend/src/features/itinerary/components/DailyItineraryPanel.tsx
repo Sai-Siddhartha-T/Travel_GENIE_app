@@ -71,6 +71,7 @@ export function DailyItineraryPanel({
   const findLeg = (from: PlannedVisit, to: PlannedVisit): RouteLeg | undefined =>
     routes.find(
       (r) =>
+        Boolean(r?.origin && r?.destination) &&
         Math.abs(r.origin.latitude - from.latitude) < 1e-4 &&
         Math.abs(r.origin.longitude - from.longitude) < 1e-4 &&
         Math.abs(r.destination.latitude - to.latitude) < 1e-4 &&
