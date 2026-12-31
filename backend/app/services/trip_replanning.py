@@ -42,7 +42,11 @@ from app.schemas.planning import (
     TripProgressUpdateRequest,
 )
 from app.services.trip_events import publish_trip_event
-from app.services.trip_modes import _assemble_multi_destination_plan, _build_local_day_schedule
+from app.services.trip_modes import (
+    _assemble_multi_destination_plan,
+    _build_local_day_schedule,
+    _optimize_with_ortools,
+)
 
 
 def _utcnow() -> datetime:
@@ -538,14 +542,26 @@ async def preview_trip_replan(
             if dest_spec is not None:
                 d_date = trip.departure_date + timedelta(days=d - 1)
                 pins = [x["name"] for x in kept_locked] + pinned_names_by_day.get(d, [])
-                dv, dr = _build_local_day_schedule(
+                # Prefer OR-Tools CP-SAT for mutable day; fall back safely if needed
+                dv, dr, _opt_status = _optimize_with_ortools(
                     dest_spec,
-                    day_number=d,
-                    day_date=d_date,
+                    start_date=d_date,
+                    stay_days=1,
+                    starting_day_number=d,
                     interests=new_interests,
                     pinned_names=pins,
-                    start_idx=(d * 2 + 1),
+                    budget_inr=max(1000.0, new_budget / max(1, new_total_days)),
+                    travellers=trip.travellers,
                 )
+                if not dv:
+                    dv, dr = _build_local_day_schedule(
+                        dest_spec,
+                        day_number=d,
+                        day_date=d_date,
+                        interests=new_interests,
+                        pinned_names=pins,
+                        start_idx=(d * 2 + 1),
+                    )
                 new_visits.extend(dv)
                 new_routes = [r for r in new_routes if int(r.get("day") or 0) != d] + dr
             elif d_old:

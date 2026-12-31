@@ -210,7 +210,7 @@ export function ApprovalsPage() {
               Human Decision
             </h2>
             <p className="text-xs text-ink-muted">
-              Approving this itinerary records your HITL decision in PostgreSQL and launches travel & hotel booking execution.
+              Approving this itinerary saves your confirmation and opens travel &amp; hotel booking.
             </p>
 
             <div className="flex flex-col gap-1.5">

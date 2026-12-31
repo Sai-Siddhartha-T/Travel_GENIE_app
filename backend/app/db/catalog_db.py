@@ -191,11 +191,14 @@ def ensure_catalog_db_ready() -> None:
 
 
 def _seed_hotels_and_food(cur: psycopg.Cursor[Any]) -> None:
-    cur.execute("SELECT COUNT(*) AS cnt FROM catalog_hotels")
-    hotel_cnt = int((cur.fetchone() or {}).get("cnt", 0))
-    if hotel_cnt < 160:
+    cur.execute("SELECT DISTINCT city_id FROM catalog_hotels")
+    existing_hotel_cities = {str(r["city_id"]).lower() for r in cur.fetchall()}
+    expected_city_ids = {c["id"].lower() for c in CANONICAL_DESTINATIONS}
+    if not expected_city_ids.issubset(existing_hotel_cities):
         for city_idx, city in enumerate(CANONICAL_DESTINATIONS):
             cid = city["id"]
+            if cid.lower() in existing_hotel_cities:
+                continue
             cname = city["name"]
             for t_idx, (tier, suffix, rating, base_price, img_offset, desc) in enumerate(HOTEL_TIER_SPECS):
                 # Deterministic per-city price variation
@@ -245,11 +248,14 @@ def _seed_hotels_and_food(cur: psycopg.Cursor[Any]) -> None:
                     ),
                 )
 
-    cur.execute("SELECT COUNT(*) AS cnt FROM catalog_food_cafes")
-    food_cnt = int((cur.fetchone() or {}).get("cnt", 0))
-    if food_cnt < 160:
+    cur.execute("SELECT DISTINCT city_id FROM catalog_food_cafes")
+    existing_food_cities = {str(r["city_id"]).lower() for r in cur.fetchall()}
+    expected_food_ids = {k.lower() for k in CITY_FOOD_CURATED}
+    if not expected_food_ids.issubset(existing_food_cities):
         for city_idx, city in enumerate(CANONICAL_DESTINATIONS):
             cid = city["id"]
+            if cid.lower() in existing_food_cities:
+                continue
             cname = city["name"]
             spots = CITY_FOOD_CURATED.get(cid, [])
             for f_idx, (name, cat, dish, cost, rating, reviews, hood, price_tier) in enumerate(spots):
@@ -393,7 +399,7 @@ def query_travel_modes(
         # If budget filter hid everything, return all options so user can still pick
         if not rows and max_budget:
             return query_travel_modes(origin=origin, destination=destination, mode_type=mode_type, max_budget=None)
-        return [dict(r) for r in rows]
+        return [{**dict(r), "data_source": "curated_reference", "is_live_quote": False} for r in rows]
 
 
 def query_hotels(*, city: str, max_budget: int | None = None) -> list[dict[str, Any]]:
@@ -419,7 +425,7 @@ def query_hotels(*, city: str, max_budget: int | None = None) -> list[dict[str, 
         rows = cur.fetchall()
         if not rows and max_budget:
             return query_hotels(city=city, max_budget=None)
-        return [dict(r) for r in rows]
+        return [{**dict(r), "data_source": "curated_reference", "is_live_quote": False} for r in rows]
 
 
 def query_food_cafes(*, city: str) -> list[dict[str, Any]]:
@@ -437,7 +443,7 @@ def query_food_cafes(*, city: str) -> list[dict[str, Any]]:
             """,
             (city.strip(), city.strip()),
         )
-        return [dict(r) for r in cur.fetchall()]
+        return [{**dict(r), "data_source": "curated_reference", "is_live_quote": False} for r in cur.fetchall()]
 
 
 def save_booking_form_record(

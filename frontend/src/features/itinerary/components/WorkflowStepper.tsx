@@ -6,8 +6,8 @@ const STAGES = [
   { key: "created", label: "Trip Persisted" },
   { key: "research_completed", label: "Attraction Discovery" },
   { key: "routes_retrieved", label: "Route Matrix" },
-  { key: "planned", label: "OR-Tools Optimization" },
-  { key: "awaiting_review", label: "HITL Review" },
+  { key: "planned", label: "Smart Schedule" },
+  { key: "awaiting_review", label: "Your Review" },
   { key: "completed", label: "Approved & Finalized" },
 ];
 
@@ -19,7 +19,7 @@ export function WorkflowStepper({ workflowStatus }: { workflowStatus: string }) 
     <Card className="space-y-3">
       <div className="flex items-center justify-between">
         <h3 className="font-display text-sm font-semibold text-ink">
-          LangGraph Workflow Pipeline
+          Trip Planning Progress
         </h3>
         <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-ink">
           {workflowStatus}
