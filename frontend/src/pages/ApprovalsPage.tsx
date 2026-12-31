@@ -7,6 +7,7 @@ import { getTrip, getTripItinerary, submitDecision } from "../api/trips";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/StatusStates";
+import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -23,6 +24,27 @@ export function ApprovalsPage() {
   const [executionLaunched, setExecutionLaunched] = useState(false);
   const [originHero, setOriginHero] = useState<string | null>(null);
   const [destHero, setDestHero] = useState<string | null>(null);
+  const { reportScreenState, lastUIControlEvent } = useChitragupt();
+
+  // Never report PII or payment fields on Approvals page — only non-sensitive metadata
+  useEffect(() => {
+    reportScreenState({
+      page: "approvals",
+      active_trip_id: tripId || null,
+      filled_field_names: feedback.trim() ? ["feedback_note"] : [],
+    });
+  }, [feedback, reportScreenState, tripId]);
+
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    // Only allow safe non-financial feedback_note patch — never bypass HITL approve/pay buttons!
+    if (action.type === "patch_screen_form" && p.field === "feedback_note") {
+      setFeedback(String(p.value ?? ""));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const tripQuery = useQuery({
     queryKey: ["trip", tripId],

@@ -10,7 +10,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   approveTripReplan,
   diffItineraryVersions,
@@ -23,6 +23,7 @@ import {
 } from "../../../api/platform";
 import { Button } from "../../../components/ui/Button";
 import { Card } from "../../../components/ui/Card";
+import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
 
 export function ActiveTripReplanPanel({
   tripId,
@@ -42,6 +43,46 @@ export function ActiveTripReplanPanel({
   const [skipDest, setSkipDest] = useState("");
   const [preview, setPreview] = useState<ReplanPreviewResponse | null>(null);
   const [diffText, setDiffText] = useState<string | null>(null);
+  const { reportScreenState, lastUIControlEvent } = useChitragupt();
+
+  useEffect(() => {
+    reportScreenState({
+      replan_form_open: showReplanForm,
+      history_open: showHistory,
+    });
+  }, [reportScreenState, showHistory, showReplanForm]);
+
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "trigger_ui_control") {
+      const ctrl = String(p.control ?? "");
+      if (ctrl === "toggle_replan_form") setShowReplanForm((v) => !v);
+      else if (ctrl === "open_replan_form") setShowReplanForm(true);
+      else if (ctrl === "close_replan_form") setShowReplanForm(false);
+      else if (ctrl === "toggle_version_history") setShowHistory((v) => !v);
+    } else if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      if (fk === "replan_instruction") {
+        setInstruction(String(p.value ?? ""));
+        setShowReplanForm(true);
+      } else if (fk === "replan_budget") {
+        setRemainingBudget(String(p.value ?? ""));
+        setShowReplanForm(true);
+      } else if (fk === "replan_skip_dest") {
+        setSkipDest(String(p.value ?? ""));
+        setShowReplanForm(true);
+      } else if (fk === "replan_scope") {
+        const sc = String(p.value ?? "");
+        if (["remaining_days", "selected_day", "extend_trip", "shorten_trip", "remaining_destinations"].includes(sc)) {
+          setScope(sc as typeof scope);
+          setShowReplanForm(true);
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const progressQuery = useQuery({
     queryKey: ["trip-progress", tripId],

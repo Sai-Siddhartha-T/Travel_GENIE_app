@@ -107,7 +107,7 @@ export function MobilityAndBookingDock({
   onRefreshHotels?: () => void;
   onRefreshRestaurants?: () => void;
 }) {
-  const { olaRideCommand } = useChitragupt();
+  const { olaRideCommand, reportScreenState, lastUIControlEvent } = useChitragupt();
   const olaCardRef = useRef<HTMLDivElement | null>(null);
   const [pickupHome, setPickupHome] = useState(`Home, ${trip.origin || trip.destination}`);
   const [dropDest, setDropDest] = useState("");
@@ -143,6 +143,49 @@ export function MobilityAndBookingDock({
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsFoodItems, setGpsFoodItems] = useState<NearbyGpsFoodItem[] | null>(null);
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null);
+
+  // Report live Ola & Mobility state (strictly PII-free)
+  useEffect(() => {
+    reportScreenState({
+      ola_state: {
+        pickup_name: pickupHome,
+        drop_name: dropDest,
+        category: olaCategory,
+        when: olaWhen,
+      },
+    });
+  }, [dropDest, olaCategory, olaWhen, pickupHome, reportScreenState]);
+
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      if (fk === "ola_pickup") setPickupHome(String(p.value ?? ""));
+      else if (fk === "ola_drop") setDropDest(String(p.value ?? ""));
+      else if (fk === "ola_category") setOlaCategory(String(p.value ?? "economy_sedan"));
+      else if (fk === "ola_when") setOlaWhen(p.value === "now" ? "now" : "later");
+      else if (fk === "ola_pickup_time") setPickupTime(String(p.value ?? "06:30"));
+      else if (fk === "flight_search_query") {
+        const q = String(p.value ?? "").trim().toLowerCase();
+        if (q === "return" || q === "inbound") setFlightDir("return");
+        else if (q === "outbound" || q === "departure") setFlightDir("outbound");
+        else {
+          setFlightDir("custom");
+          if (q) setCustomDest(String(p.value ?? "").trim());
+        }
+      }
+    } else if (action.type === "trigger_ui_control") {
+      if (p.control === "focus_ola_card") {
+        setOlaHighlight(true);
+        olaCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } else if (p.control === "gps_nearby_food") {
+        handleFindPlacesNearMe();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const days = Math.max(
     1,

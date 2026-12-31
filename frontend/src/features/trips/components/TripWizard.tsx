@@ -26,6 +26,8 @@ import { Button } from "../../../components/ui/Button";
 import { ErrorState } from "../../../components/ui/StatusStates";
 import { useI18n } from "../../../i18n/translations";
 import type { TravelMode, TripCreateRequest } from "../../../types/api";
+import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
+import { resolveFrontendCity } from "../../chitragupt/screenState";
 import type { ChitraguptPlanDraft } from "../../chitragupt/types";
 import { CITIES, TRAVEL_CATEGORIES } from "../../destinations/data/cities";
 import { CITY_FAMOUS_PLACES } from "../../destinations/data/cityAttractions";
@@ -132,6 +134,22 @@ export function TripWizard({
   const [dayPlaces, setDayPlaces] = useState<Record<number, string[]>>({ 1: [] });
   const [placeDrafts, setPlaceDrafts] = useState<Record<number, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
+  const { reportScreenState, lastUIControlEvent } = useChitragupt();
+
+  // Sync origin/destination whenever parent URL or props change after mount
+  useEffect(() => {
+    if (initialOrigin) {
+      const mo = resolveFrontendCity(CITIES, initialOrigin);
+      setOrigin(mo?.name ?? initialOrigin);
+    }
+  }, [initialOrigin]);
+
+  useEffect(() => {
+    if (initialDestination) {
+      const md = resolveFrontendCity(CITIES, initialDestination);
+      setDestination(md?.name ?? initialDestination);
+    }
+  }, [initialDestination]);
 
   useEffect(() => {
     onCitiesChange?.(origin, destination);
@@ -140,8 +158,14 @@ export function TripWizard({
   // Live synchronization when Chitragupt autonomously fills Plan & Launch steps
   useEffect(() => {
     if (!externalDraft) return;
-    if (externalDraft.origin) setOrigin(externalDraft.origin);
-    if (externalDraft.destination) setDestination(externalDraft.destination);
+    if (externalDraft.origin) {
+      const mo = resolveFrontendCity(CITIES, externalDraft.origin);
+      setOrigin(mo?.name ?? externalDraft.origin);
+    }
+    if (externalDraft.destination) {
+      const md = resolveFrontendCity(CITIES, externalDraft.destination);
+      setDestination(md?.name ?? externalDraft.destination);
+    }
     if (externalDraft.departure_date) setDepartureDate(externalDraft.departure_date);
     if (externalDraft.return_date) setReturnDate(externalDraft.return_date);
     if (externalDraft.travellers != null) setTravellers(externalDraft.travellers);
@@ -171,7 +195,7 @@ export function TripWizard({
       setStep(Math.max(0, Math.min(steps.length - 1, externalDraft.step)));
     }
     setValidationError(null);
-  }, [externalDraft?._rev]);
+  }, [externalDraft]);
 
   const originCity = useMemo(
     () =>
@@ -611,6 +635,149 @@ export function TripWizard({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFillNonce]);
+
+  // Continuously report full live wizard state to Chitragupt (PII-free)
+  useEffect(() => {
+    reportScreenState({
+      page: "plan",
+      planning_mode: "city_to_city",
+      origin,
+      destination,
+      wizard_step: step,
+      wizard_step_label: steps[step] ?? "",
+      visible_dates: {
+        departure_date: departureDate || undefined,
+        return_date: returnDate || undefined,
+      },
+      travellers,
+      intercity_mode: intercityMode,
+      visible_budgets: {
+        travel_budget: travelBudget,
+        hotel_budget: hotelBudget,
+        food_budget: foodBudget,
+        misc_budget: miscBudget,
+        total_budget: totalBudget,
+      },
+      selected_option_ids: {
+        transport_id: selectedTransport?.id ?? selectedTransportId,
+        hotel_id: selectedHotel?.id ?? selectedHotelId,
+        food_ids: selectedFoodIds,
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    departureDate,
+    destination,
+    foodBudget,
+    hotelBudget,
+    intercityMode,
+    miscBudget,
+    origin,
+    reportScreenState,
+    returnDate,
+    selectedFoodIds,
+    selectedHotel?.id,
+    selectedHotelId,
+    selectedTransport?.id,
+    selectedTransportId,
+    step,
+    totalBudget,
+    travelBudget,
+    travellers,
+  ]);
+
+  // Execute live Chitragupt micro-controls inside TripWizard
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      const fv = p.value;
+      if (fk === "origin") {
+        const mo = resolveFrontendCity(CITIES, String(fv));
+        if (mo) setOrigin(mo.name);
+      } else if (fk === "destination") {
+        const md = resolveFrontendCity(CITIES, String(fv));
+        if (md) setDestination(md.name);
+      } else if (fk === "departure_date") setDepartureDate(String(fv ?? ""));
+      else if (fk === "return_date") setReturnDate(String(fv ?? ""));
+      else if (fk === "travellers") setTravellers(Math.max(1, Math.min(50, Number(fv) || 1)));
+      else if (fk === "travel_budget") setTravelBudget(Math.max(0, Number(fv) || 0));
+      else if (fk === "hotel_budget") setHotelBudget(Math.max(0, Number(fv) || 0));
+      else if (fk === "food_budget") setFoodBudget(Math.max(0, Number(fv) || 0));
+      else if (fk === "misc_budget") setMiscBudget(Math.max(0, Number(fv) || 0));
+      else if (fk === "intercity_mode") {
+        const m = String(fv).toUpperCase() as IntercityMode;
+        if (m === "FLIGHT" || m === "RAIL" || m === "BUS" || m === "DRIVE") setIntercityMode(m);
+      } else if (fk === "step") {
+        setStep(Math.max(0, Math.min(steps.length - 1, Number(fv) || 0)));
+      }
+      setValidationError(null);
+    } else if (action.type === "select_ui_option") {
+      const kind = String(p.option_kind ?? "");
+      const val = String(p.value ?? "").toLowerCase();
+      if (kind === "mode") {
+        const map: Record<string, IntercityMode> = { flight: "FLIGHT", train: "RAIL", rail: "RAIL", bus: "BUS", cab: "DRIVE", car: "DRIVE" };
+        const found = Object.entries(map).find(([k]) => val.includes(k));
+        if (found) setIntercityMode(found[1]);
+      } else if (kind === "transport" && budgetFittingTransport.length > 0) {
+        const hit =
+          val === "first" || val === "1"
+            ? budgetFittingTransport[0]
+            : val === "second" || val === "2"
+              ? budgetFittingTransport[1]
+              : val.includes("cheap")
+                ? [...budgetFittingTransport].sort((a, b) => a.priceInr - b.priceInr)[0]
+                : budgetFittingTransport.find((x) => x.id === val || x.title.toLowerCase().includes(val));
+        if (hit) setSelectedTransportId(hit.id);
+      } else if (kind === "hotel" && budgetHotels.length > 0) {
+        const hit =
+          val === "first" || val === "1"
+            ? budgetHotels[0]
+            : val === "second" || val === "2"
+              ? budgetHotels[1]
+              : val.includes("cheap")
+                ? [...budgetHotels].sort((a, b) => a.totalStayInr - b.totalStayInr)[0]
+                : val.includes("best") || val.includes("rated")
+                  ? [...budgetHotels].sort((a, b) => b.rating - a.rating)[0]
+                  : budgetHotels.find((x) => x.id === val || x.name.toLowerCase().includes(val));
+        if (hit) setSelectedHotelId(hit.id);
+      } else if (kind === "food" && budgetFoodOptions.length > 0) {
+        const hit =
+          val === "first" || val === "1"
+            ? budgetFoodOptions[0]
+            : val === "second" || val === "2"
+              ? budgetFoodOptions[1]
+              : val.includes("cheap")
+                ? [...budgetFoodOptions].sort((a, b) => a.dailyPriceInr - b.dailyPriceInr)[0]
+                : val.includes("best") || val.includes("rated")
+                  ? [...budgetFoodOptions].sort((a, b) => b.rating - a.rating)[0]
+                  : budgetFoodOptions.find((x) => x.id === val || x.name.toLowerCase().includes(val));
+        if (hit) {
+          setSelectedFoodIds((prev) => (prev.includes(hit.id) ? prev : [...prev, hit.id]));
+        }
+      } else if (kind === "place") {
+        const targetDay = Math.max(1, Number(action.day ?? p.day ?? 1));
+        const rawPlace = String(p.value ?? "").trim();
+        if (rawPlace) {
+          setDayPlaces((prev) => {
+            const list = prev[targetDay] ?? [];
+            return list.includes(rawPlace) ? prev : { ...prev, [targetDay]: [...list, rawPlace] };
+          });
+        }
+      }
+    } else if (action.type === "trigger_ui_control") {
+      const ctrl = String(p.control ?? "");
+      if (ctrl === "wizard_back") setStep((s) => Math.max(0, s - 1));
+      else if (ctrl === "wizard_continue") handleNext();
+      else if (ctrl === "swap_cities") {
+        setOrigin(destination);
+        setDestination(origin);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const handleDownloadPlan = () => {
     const payload = {

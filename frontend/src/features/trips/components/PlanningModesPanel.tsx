@@ -13,7 +13,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   createMultiDestinationTrip,
@@ -22,6 +22,7 @@ import {
   type MultiStopInput,
 } from "../../../api/platform";
 import { Button } from "../../../components/ui/Button";
+import { useChitragupt } from "../../chitragupt/ChitraguptProvider";
 
 export type PlanningMode = "within_city" | "multi_destination" | "city_to_city";
 
@@ -95,6 +96,35 @@ export function WithinCityPlannerCard({ defaultCity = "Pune" }: { defaultCity?: 
   const [budget, setBudget] = useState(15000);
   const [interests, setInterests] = useState<string[]>(["Heritage", "Food"]);
   const [mustSee, setMustSee] = useState("");
+  const { reportScreenState, lastUIControlEvent } = useChitragupt();
+
+  useEffect(() => {
+    reportScreenState({
+      page: "plan",
+      planning_mode: "within_city",
+      origin: null,
+      destination: city,
+      visible_dates: { departure_date: startDate },
+      travellers,
+      visible_budgets: { total_budget: budget },
+    });
+  }, [budget, city, reportScreenState, startDate, travellers]);
+
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      if ((fk === "within_city" || fk === "destination") && p.value) setCity(String(p.value));
+      else if (fk === "within_city_days" && p.value != null) setDays(Math.max(1, Math.min(14, Number(p.value) || 1)));
+      else if ((fk === "within_city_travellers" || fk === "travellers") && p.value != null) setTravellers(Math.max(1, Math.min(20, Number(p.value) || 1)));
+      else if (fk === "within_city_budget" && p.value != null) setBudget(Math.max(1000, Number(p.value) || 1000));
+      else if ((fk === "within_city_start_date" || fk === "departure_date") && p.value) setStartDate(String(p.value));
+      else if (fk === "within_city_must_see") setMustSee(String(p.value ?? ""));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const createMut = useMutation({
     mutationFn: () =>
@@ -268,6 +298,42 @@ export function MultiDestinationPlannerCard({
   const [travellers, setTravellers] = useState(2);
   const [totalBudget, setTotalBudget] = useState(45000);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const { reportScreenState, lastUIControlEvent } = useChitragupt();
+
+  useEffect(() => {
+    reportScreenState({
+      page: "plan",
+      planning_mode: "multi_destination",
+      origin: stops[0]?.destination ?? null,
+      destination: stops[stops.length - 1]?.destination ?? null,
+      multi_city_stops: stops.map((s) => ({ destination: s.destination, stay_days: s.stay_days })),
+      visible_dates: { departure_date: startDate },
+      travellers,
+      visible_budgets: { total_budget: totalBudget },
+    });
+  }, [reportScreenState, startDate, stops, totalBudget, travellers]);
+
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "set_multi_city_stops" && Array.isArray(p.stops)) {
+      const next = (p.stops as Array<{ destination: string; stay_days?: number; transport_mode_in?: string | null }>)
+        .filter((s) => s.destination)
+        .slice(0, maxStops)
+        .map((s, idx) => ({
+          destination: s.destination,
+          stay_days: Math.max(1, Number(s.stay_days) || 2),
+          transport_mode_in: idx === 0 ? null : (s.transport_mode_in ?? "RAIL"),
+        }));
+      if (next.length >= 2) setStops(next);
+    } else if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      if (fk === "travellers" && p.value != null) setTravellers(Math.max(1, Math.min(20, Number(p.value) || 1)));
+      else if (fk === "departure_date" && p.value) setStartDate(String(p.value));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   const createMut = useMutation({
     mutationFn: () =>

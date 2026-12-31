@@ -7,6 +7,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { listAllDestinations } from "../api/platform";
 import { Button } from "../components/ui/Button";
 import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
+import { resolveFrontendCity } from "../features/chitragupt/screenState";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES, TRAVEL_CATEGORIES, getCityFamousPlaces } from "../features/destinations/data/cities";
 import { getCitySceneConfig, loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -21,7 +22,7 @@ import { useI18n } from "../i18n/translations";
 export function LandingPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { discoverCitySelection } = useChitragupt();
+  const { discoverCitySelection, reportScreenState, lastUIControlEvent } = useChitragupt();
   const {
     origin,
     destination,
@@ -36,40 +37,19 @@ export function LandingPage() {
     const qOrigin = searchParams.get("origin");
     const qDest = searchParams.get("destination");
     if (qOrigin) {
-      const matchOrigin = CITIES.find(
-        (c) => c.name.toLowerCase() === qOrigin.toLowerCase() || c.id.toLowerCase() === qOrigin.toLowerCase()
-      );
+      const matchOrigin = resolveFrontendCity(CITIES, qOrigin);
       if (matchOrigin) selectOrigin(matchOrigin.id);
     }
     if (qDest) {
-      const matchDest = CITIES.find(
-        (c) => c.name.toLowerCase() === qDest.toLowerCase() || c.id.toLowerCase() === qDest.toLowerCase()
-      );
+      const matchDest = resolveFrontendCity(CITIES, qDest);
       if (matchDest) selectDestination(matchDest.id);
     }
   }, [searchParams, selectOrigin, selectDestination]);
 
   useEffect(() => {
     if (!discoverCitySelection) return;
-    const aliasMap: Record<string, string> = {
-      mysuru: "mysore",
-      bengaluru: "bengaluru",
-      bangalore: "bengaluru",
-      puducherry: "pondicherry",
-    };
-    const findCity = (raw: string) => {
-      const q = raw.toLowerCase();
-      const alt = aliasMap[q] ?? q;
-      return CITIES.find(
-        (c) =>
-          c.name.toLowerCase() === q ||
-          c.id.toLowerCase() === q ||
-          c.name.toLowerCase() === alt ||
-          c.id.toLowerCase() === alt
-      );
-    };
-    const matchOrigin = findCity(discoverCitySelection.origin);
-    const matchDest = findCity(discoverCitySelection.destination);
+    const matchOrigin = resolveFrontendCity(CITIES, discoverCitySelection.origin);
+    const matchDest = resolveFrontendCity(CITIES, discoverCitySelection.destination);
     if (matchOrigin) selectOrigin(matchOrigin.id);
     if (matchDest) selectDestination(matchDest.id);
   }, [discoverCitySelection, selectOrigin, selectDestination]);
@@ -201,6 +181,96 @@ export function LandingPage() {
     planningMode === "within_city" ||
     planningMode === "multi_destination" ||
     Boolean(destination);
+
+  // Report live Discover OS state to Chitragupt (PII-free)
+  useEffect(() => {
+    reportScreenState({
+      page: "discover",
+      planning_mode: planningMode,
+      origin: planningMode === "within_city" ? null : origin.name,
+      destination:
+        planningMode === "within_city"
+          ? withinCity.name
+          : (destination?.name ?? null),
+      multi_city_stops:
+        planningMode === "multi_destination"
+          ? multiCities.map((c) => ({ id: c.id, destination: c.name, stay_days: 2 }))
+          : undefined,
+      drawer_open: drawerOpen,
+      search_query: searchQuery || undefined,
+    });
+  }, [
+    destination?.name,
+    drawerOpen,
+    multiCities,
+    origin.name,
+    planningMode,
+    reportScreenState,
+    searchQuery,
+    withinCity.name,
+  ]);
+
+  // Execute live Chitragupt micro-controls on Discover OS
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "set_planning_mode" && p.mode) {
+      const nextMode = p.mode as PlanningMode;
+      setPlanningMode(nextMode);
+      if (p.origin) {
+        const mo = resolveFrontendCity(CITIES, String(p.origin));
+        if (mo) selectOrigin(mo.id);
+      }
+      if (p.destination) {
+        const md = resolveFrontendCity(CITIES, String(p.destination));
+        if (md) {
+          if (nextMode === "within_city") setWithinCityId(md.id);
+          else selectDestination(md.id);
+        }
+      }
+    } else if (action.type === "set_multi_city_stops" && Array.isArray(p.stops)) {
+      const ids = (p.stops as Array<{ id?: string; destination?: string }>)
+        .map((s) => resolveFrontendCity(CITIES, s.id ?? s.destination)?.id)
+        .filter(Boolean) as string[];
+      if (ids.length >= 2) {
+        setPlanningMode("multi_destination");
+        setMultiStopIds(ids.slice(0, maxMultiStops));
+      }
+    } else if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      const fv = p.value;
+      if (fk === "origin") {
+        const mo = resolveFrontendCity(CITIES, String(fv));
+        if (mo) selectOrigin(mo.id);
+      } else if (fk === "destination") {
+        const md = resolveFrontendCity(CITIES, String(fv));
+        if (md) {
+          if (planningMode === "within_city") setWithinCityId(md.id);
+          else selectDestination(md.id);
+        }
+      } else if (fk === "within_city") {
+        const mw = resolveFrontendCity(CITIES, String(fv));
+        if (mw) setWithinCityId(mw.id);
+      } else if (fk === "search_query") {
+        setSearchQuery(String(fv ?? ""));
+        setDrawerOpen(true);
+      } else if (fk === "category_filter") {
+        const rawCat = String(fv ?? "");
+        const hit = TRAVEL_CATEGORIES.find((c) => c.toLowerCase() === rawCat.toLowerCase()) ?? null;
+        setSelectedCategory(hit);
+        setDrawerOpen(true);
+      }
+    } else if (action.type === "trigger_ui_control") {
+      const ctrl = String(p.control ?? "");
+      if (ctrl === "swap_cities" && destinationId) swapCities();
+      else if (ctrl === "toggle_browse_cities") setDrawerOpen((v) => !v);
+      else if (ctrl === "open_browse_cities") setDrawerOpen(true);
+      else if (ctrl === "close_browse_cities") setDrawerOpen(false);
+      else if (ctrl === "launch_trip_os") handlePlanTrip();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   return (
     <div className="relative isolate min-h-[calc(100vh-4rem)] w-full overflow-hidden bg-stone-950 text-white">

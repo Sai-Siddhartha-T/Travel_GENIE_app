@@ -15,7 +15,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { setTripToken } from "../../api/client";
-import { useI18n } from "../../i18n/translations";
+import { useI18n, type LanguageCode } from "../../i18n/translations";
 import {
   closeChitraguptSession,
   confirmChitraguptAction,
@@ -25,6 +25,12 @@ import {
   streamChitraguptCommand,
   syncChitraguptTranscript,
 } from "./api/chitraguptApi";
+import {
+  derivePageName,
+  sanitizeScreenState,
+  verifyExpectedScreenState,
+  type LiveScreenState,
+} from "./screenState";
 import type {
   ChitraguptEmotionInfo,
   ChitraguptOlaRidePayload,
@@ -82,6 +88,9 @@ interface ChitraguptContextValue {
   recalledMemoriesCount: number;
   lastEngine: string | null;
   activeTripId: string | null;
+  screenState: LiveScreenState;
+  reportScreenState: (patch: Partial<LiveScreenState>) => void;
+  lastUIControlEvent: { id: number; action: ChitraguptUIAction } | null;
   startVoiceSession: () => Promise<void>;
   stopVoiceSession: () => Promise<void>;
   interruptAssistant: () => void;
@@ -100,12 +109,12 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { lang } = useI18n();
+  const { lang, setLang } = useI18n();
 
+  // Strictly bind activeTripId ONLY to the current URL (/trips/:tripId).
+  // Never leak localStorage["tg_last_trip_id"] onto Discover OS (/) or Plan & Launch (/plan)!
   const tripMatch = location.pathname.match(/^\/trips\/([^/]+)/);
-  const activeTripId =
-    tripMatch?.[1] ??
-    (typeof window !== "undefined" ? window.localStorage.getItem("tg_last_trip_id") : null);
+  const activeTripId = tripMatch?.[1] ?? null;
 
   const [state, setState] = useState<ChitraguptState>("disconnected");
   const [isExpanded, setIsExpanded] = useState(false);
@@ -143,6 +152,63 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   const [thinkingInfo, setThinkingInfo] = useState<ChitraguptThinkingInfo | null>(null);
   const [recalledMemoriesCount, setRecalledMemoriesCount] = useState<number>(0);
   const [lastEngine, setLastEngine] = useState<string | null>(null);
+  const [screenState, setScreenState] = useState<LiveScreenState>(() => ({
+    page: derivePageName(location.pathname),
+    route: location.pathname + location.search,
+    language_code: lang,
+    active_trip_id: activeTripId,
+    updated_at: Date.now(),
+  }));
+  const [lastUIControlEvent, setLastUIControlEvent] = useState<{
+    id: number;
+    action: ChitraguptUIAction;
+  } | null>(null);
+
+  const screenStateRef = useRef<LiveScreenState>(screenState);
+  const lastDraftRevRef = useRef<number>(0);
+  const discoverLaunchTimerRef = useRef<number | null>(null);
+  const screenPushTimerRef = useRef<number | null>(null);
+  const lastPushedScreenJsonRef = useRef<string>("");
+  const uiEventSeqRef = useRef<number>(0);
+
+  const reportScreenState = useCallback((patch: Partial<LiveScreenState>) => {
+    const cleanPatch = sanitizeScreenState(patch as Record<string, unknown>) as Partial<LiveScreenState>;
+    setScreenState((prev) => {
+      let changed = false;
+      for (const [k, v] of Object.entries(cleanPatch)) {
+        const prevVal = (prev as unknown as Record<string, unknown>)[k];
+        if (JSON.stringify(prevVal) !== JSON.stringify(v)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next: LiveScreenState = {
+        ...prev,
+        ...cleanPatch,
+        updated_at: Date.now(),
+      };
+      screenStateRef.current = next;
+      return next;
+    });
+  }, []);
+
+  // Keep route/page/language/trip_id continuously synced in LiveScreenState
+  useEffect(() => {
+    const nextPage = derivePageName(location.pathname);
+    reportScreenState({
+      page: nextPage,
+      route: location.pathname + location.search,
+      language_code: lang,
+      active_trip_id: activeTripId,
+    });
+  }, [activeTripId, lang, location.pathname, location.search, reportScreenState]);
+
+  const bumpDraft = useCallback((draft: ChitraguptPlanDraft): ChitraguptPlanDraft => {
+    const nextRev = Math.max(Date.now(), lastDraftRevRef.current + 1);
+    lastDraftRevRef.current = nextRev;
+    return { ...draft, _rev: nextRev };
+  }, []);
 
   const sessionRef = useRef<ChitraguptSessionResponse | null>(null);
   const commandSessionRef = useRef<{ sessionId: string; sessionToken: string } | null>(null);
@@ -189,43 +255,111 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
   const applyUIAction = useCallback(
     (action?: ChitraguptUIAction | null) => {
       if (!action || action.type === "none") return;
+      if (discoverLaunchTimerRef.current != null && (action.type === "select_discover_cities" || action.type === "update_plan_draft" || action.type === "patch_screen_form" || action.type === "set_planning_mode")) {
+        window.clearTimeout(discoverLaunchTimerRef.current);
+        discoverLaunchTimerRef.current = null;
+      }
+
       if (action.type === "select_discover_cities" && action.origin && action.destination) {
         if (action.plan_draft) {
-          setPlanDraft(action.plan_draft);
-          persistPlanDraftSelections(action.plan_draft);
+          const bumped = bumpDraft(action.plan_draft);
+          setPlanDraft(bumped);
+          persistPlanDraftSelections(bumped);
         }
         const orig = action.origin;
         const dest = action.destination;
-        const rev = Date.now();
-        setDiscoverCitySelection({ origin: orig, destination: dest, launching: action.auto_launch !== false, rev });
-        navigate(`/?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
-        if (action.auto_launch !== false) {
-          window.setTimeout(() => {
-            setDiscoverCitySelection((prev) => (prev?.rev === rev ? { ...prev, launching: false } : prev));
-            navigate(`/plan?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
-          }, 600);
+        const rev = Math.max(Date.now(), lastDraftRevRef.current + 1);
+        lastDraftRevRef.current = rev;
+        const alreadyOnPlan = location.pathname.startsWith("/plan");
+        if (alreadyOnPlan) {
+          setDiscoverCitySelection({ origin: orig, destination: dest, launching: false, rev });
+          navigate(`/plan?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`, {
+            replace: true,
+          });
+        } else {
+          setDiscoverCitySelection({ origin: orig, destination: dest, launching: action.auto_launch !== false, rev });
+          navigate(`/?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
+          if (action.auto_launch !== false) {
+            discoverLaunchTimerRef.current = window.setTimeout(() => {
+              discoverLaunchTimerRef.current = null;
+              setDiscoverCitySelection((prev) => (prev?.rev === rev ? { ...prev, launching: false } : prev));
+              navigate(`/plan?origin=${encodeURIComponent(orig)}&destination=${encodeURIComponent(dest)}`);
+            }, 350);
+          }
         }
+      } else if (action.type === "set_language") {
+        const code = String(action.payload?.language_code ?? "").trim() as LanguageCode;
+        if (code) {
+          setLang(code);
+          reportScreenState({ language_code: code });
+        }
+      } else if (
+        action.type === "set_planning_mode" ||
+        action.type === "set_multi_city_stops" ||
+        action.type === "select_ui_option" ||
+        action.type === "patch_screen_form" ||
+        action.type === "trigger_ui_control"
+      ) {
+        if (action.path && action.path !== location.pathname + location.search) {
+          navigate(action.path);
+        }
+        if (action.type === "patch_screen_form" && action.payload) {
+          const fk = String(action.payload.field ?? "");
+          const fv = action.payload.value;
+          if (fk === "origin" || fk === "destination") {
+            setPlanDraft((prev) => bumpDraft({ ...(prev ?? {}), [fk]: String(fv ?? "") }));
+          } else if (fk === "selected_day" && fv != null) {
+            setActiveDayCommand({ day: Math.max(1, Number(fv)), rev: Date.now() });
+          } else if (fk === "ola_drop" || fk === "ola_pickup" || fk === "ola_category" || fk === "ola_when") {
+            const keyMap: Record<string, keyof ChitraguptOlaRidePayload> = {
+              ola_drop: "drop_name",
+              ola_pickup: "pickup_name",
+              ola_category: "category",
+              ola_when: "when",
+            };
+            const mapped = keyMap[fk];
+            if (mapped) {
+              setOlaRideCommand((prev) => ({
+                ...(prev ?? {}),
+                [mapped]: fv,
+                confirmed: false,
+                focus: true,
+                rev: Date.now(),
+              }));
+            }
+          }
+        }
+        if (action.type === "trigger_ui_control") {
+          const ctrl = String(action.payload?.control ?? "");
+          if (ctrl === "auto_fill_places") setAutoFillPlacesNonce((n) => n + 1);
+          if (ctrl === "download_plan") setDownloadPlanNonce((n) => n + 1);
+        }
+        uiEventSeqRef.current += 1;
+        setLastUIControlEvent({ id: uiEventSeqRef.current, action });
       } else if (action.type === "trigger_auto_fill_places") {
         if (action.plan_draft) {
-          setPlanDraft(action.plan_draft);
-          persistPlanDraftSelections(action.plan_draft);
+          const bumped = bumpDraft(action.plan_draft);
+          setPlanDraft(bumped);
+          persistPlanDraftSelections(bumped);
         }
         setAutoFillPlacesNonce((n) => n + 1);
       } else if (action.type === "download_plan") {
         if (action.plan_draft) {
-          setPlanDraft(action.plan_draft);
+          setPlanDraft(bumpDraft(action.plan_draft));
         }
         setDownloadPlanNonce((n) => n + 1);
       } else if (action.type === "update_plan_draft" && action.plan_draft) {
-        setPlanDraft(action.plan_draft);
-        persistPlanDraftSelections(action.plan_draft);
+        const bumped = bumpDraft(action.plan_draft);
+        setPlanDraft(bumped);
+        persistPlanDraftSelections(bumped);
         if (action.path) {
-          navigate(action.path);
+          navigate(action.path, { replace: location.pathname.startsWith("/plan") });
         }
       } else if (action.type === "bind_trip" && action.trip_id) {
         if (action.plan_draft) {
-          setPlanDraft(action.plan_draft);
-          persistPlanDraftSelections(action.plan_draft);
+          const bumped = bumpDraft(action.plan_draft);
+          setPlanDraft(bumped);
+          persistPlanDraftSelections(bumped);
         }
         if (action.trip_access_token) {
           setTripToken(action.trip_id, action.trip_access_token);
@@ -276,7 +410,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [activeTripId, location.pathname, navigate, queryClient]
+    [activeTripId, bumpDraft, location.pathname, location.search, navigate, queryClient, reportScreenState, setLang]
   );
 
   const appendTranscript = useCallback(
@@ -439,6 +573,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
             arguments: args,
             trip_id: sess.trip_id ?? activeTripId,
             idempotency_key: `live-${callId}`,
+            screen_state: sanitizeScreenState(screenStateRef.current as unknown as Record<string, unknown>),
           });
           setToolActivity((prev) =>
             prev.map((a) =>
@@ -451,6 +586,7 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
                 : a
             )
           );
+          let verification = { ui_verified: true, ui_mismatch: [] as string[] };
           if (res.status === "awaiting_confirmation" && res.confirmation_token) {
             setPendingConfirmation({
               auditId: res.audit_id,
@@ -463,6 +599,16 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
             setState("waiting_confirmation");
           } else {
             applyUIAction(res.ui_action);
+            if (res.ui_action?.expected_screen_state) {
+              // Wait 2 animation frames for React state + DOM effects to commit before verifying!
+              await new Promise<void>((resolve) =>
+                window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+              );
+              verification = verifyExpectedScreenState(
+                screenStateRef.current,
+                res.ui_action.expected_screen_state
+              );
+            }
             if (stateRef.current === "executing_task") setState("listening");
           }
           await conn.send({
@@ -470,7 +616,12 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
             call_id: callId,
             name,
             is_error: res.status === "failed" || res.status === "blocked",
-            result: res.result,
+            result: {
+              ...res.result,
+              ui_verified: verification.ui_verified,
+              ui_mismatch: verification.ui_mismatch,
+              screen_after: sanitizeScreenState(screenStateRef.current as unknown as Record<string, unknown>),
+            },
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Tool execution failed";
@@ -516,6 +667,9 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         trip_id: activeTripId,
         language_code: lang,
         current_page: location.pathname,
+        origin: screenStateRef.current.origin ?? undefined,
+        destination: screenStateRef.current.destination ?? undefined,
+        screen_state: sanitizeScreenState(screenStateRef.current as unknown as Record<string, unknown>),
       });
       setSession(sess);
       sessionRef.current = sess;
@@ -655,7 +809,10 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
           trip_id: activeTripId,
           current_page: location.pathname,
           language_code: lang,
+          origin: screenStateRef.current.origin ?? undefined,
+          destination: screenStateRef.current.destination ?? undefined,
           source: "text" as const,
+          screen_state: sanitizeScreenState(screenStateRef.current as unknown as Record<string, unknown>),
         };
         const tok = liveSess?.session_access_token ?? cmdSess?.sessionToken ?? null;
         let streamedTools = false;
@@ -715,8 +872,9 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         setRecalledMemoriesCount(res.recalled_memories_count);
         setLastEngine(res.engine);
         if (res.plan_draft && Object.keys(res.plan_draft).length > 0) {
-          setPlanDraft(res.plan_draft);
-          persistPlanDraftSelections(res.plan_draft);
+          const bumped = bumpDraft(res.plan_draft);
+          setPlanDraft(bumped);
+          persistPlanDraftSelections(bumped);
         }
 
         if (!streamedTools && res.executed_tools.length > 0) {
@@ -825,11 +983,37 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
     [activeTripId, appendTranscript, applyUIAction, pendingConfirmation]
   );
 
+  // Push debounced PII-redacted live screen snapshots into active Gemini Live 1 session
+  useEffect(() => {
+    const conn = connectionRef.current;
+    if (!conn) return;
+    const clean = sanitizeScreenState({
+      ...screenState,
+      updated_at: undefined,
+    } as Record<string, unknown>);
+    const serialized = JSON.stringify(clean);
+    if (serialized === lastPushedScreenJsonRef.current) return;
+    if (screenPushTimerRef.current != null) {
+      window.clearTimeout(screenPushTimerRef.current);
+    }
+    screenPushTimerRef.current = window.setTimeout(() => {
+      screenPushTimerRef.current = null;
+      const activeConn = connectionRef.current;
+      if (!activeConn) return;
+      lastPushedScreenJsonRef.current = serialized;
+      void activeConn
+        .send(`[LIVE_SCREEN_CONTEXT] ${serialized}`)
+        .catch(() => undefined);
+    }, 350);
+  }, [screenState]);
+
   // Clean up on full app unmount only (NOT on route navigation!)
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (discoverLaunchTimerRef.current != null) window.clearTimeout(discoverLaunchTimerRef.current);
+      if (screenPushTimerRef.current != null) window.clearTimeout(screenPushTimerRef.current);
       void stopVoiceSession();
       if (remoteAudioRef.current) {
         remoteAudioRef.current.remove();
@@ -868,6 +1052,9 @@ export function ChitraguptProvider({ children }: { children: ReactNode }) {
         recalledMemoriesCount,
         lastEngine,
         activeTripId,
+        screenState,
+        reportScreenState,
+        lastUIControlEvent,
         startVoiceSession,
         stopVoiceSession,
         interruptAssistant,

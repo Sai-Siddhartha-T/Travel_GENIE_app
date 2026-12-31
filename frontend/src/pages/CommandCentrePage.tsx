@@ -89,7 +89,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [originHero, setOriginHero] = useState<string | null>(null);
   const [destHero, setDestHero] = useState<string | null>(null);
-  const { activeDayCommand, activePlaceCommand } = useChitragupt();
+  const { activeDayCommand, activePlaceCommand, reportScreenState } = useChitragupt();
 
   // Live voice/text sync from Chitragupt to Day-by-Day Itinerary & Map Pin
   useEffect(() => {
@@ -143,6 +143,19 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   }, [progressQuery.data]);
 
   const trip = tripQuery.data;
+
+  // Report live trip workspace snapshot to Chitragupt (PII-free)
+  useEffect(() => {
+    reportScreenState({
+      page: section,
+      active_trip_id: tripId || null,
+      origin: trip?.origin ?? null,
+      destination: trip?.destination ?? null,
+      selected_day: selectedDay,
+      selected_place_id: selectedPlaceId,
+      travellers: trip?.travellers ?? null,
+    });
+  }, [reportScreenState, section, selectedDay, selectedPlaceId, trip?.destination, trip?.origin, trip?.travellers, tripId]);
 
   // Automatically hydrate itinerary immediately when workflow finishes without requiring manual refresh
   useEffect(() => {

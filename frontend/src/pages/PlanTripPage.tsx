@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { createTrip } from "../api/trips";
 import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
+import { resolveFrontendCity } from "../features/chitragupt/screenState";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
 import { CITIES } from "../features/destinations/data/cities";
 import { loadCityHeroImage } from "../features/destinations/data/cityScenes";
@@ -37,25 +38,83 @@ export function PlanTripPage() {
   const [destHero, setDestHero] = useState<string | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
-  const { planDraft, autoFillPlacesNonce, downloadPlanNonce } = useChitragupt();
+  const {
+    planDraft,
+    autoFillPlacesNonce,
+    downloadPlanNonce,
+    reportScreenState,
+    lastUIControlEvent,
+  } = useChitragupt();
+
+  // Sync URL query params whenever navigation updates them (not just initial mount)
+  useEffect(() => {
+    const qOrig = searchParams.get("origin");
+    const qDest = searchParams.get("destination");
+    const qMode = searchParams.get("mode");
+    if (qOrig) {
+      const mo = resolveFrontendCity(CITIES, qOrig);
+      setActiveOriginName(mo?.name ?? qOrig);
+    }
+    if (qDest) {
+      const md = resolveFrontendCity(CITIES, qDest);
+      setActiveDestName(md?.name ?? qDest);
+    }
+    if (qMode === "within_city" || qMode === "multi_destination" || qMode === "city_to_city") {
+      setPlanningMode(qMode);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
-    if (planDraft?.origin) setActiveOriginName(planDraft.origin);
-    if (planDraft?.destination) setActiveDestName(planDraft.destination);
+    if (planDraft?.origin) {
+      const mo = resolveFrontendCity(CITIES, planDraft.origin);
+      setActiveOriginName(mo?.name ?? planDraft.origin);
+    }
+    if (planDraft?.destination) {
+      const md = resolveFrontendCity(CITIES, planDraft.destination);
+      setActiveDestName(md?.name ?? planDraft.destination);
+    }
   }, [planDraft?._rev, planDraft?.origin, planDraft?.destination]);
 
   const originCity = useMemo(
-    () =>
-      CITIES.find((c) => c.name.toLowerCase() === activeOriginName.toLowerCase()) ??
-      CITIES[0]!,
+    () => resolveFrontendCity(CITIES, activeOriginName) ?? CITIES[0]!,
     [activeOriginName]
   );
   const destCity = useMemo(
-    () =>
-      CITIES.find((c) => c.name.toLowerCase() === activeDestName.toLowerCase()) ??
-      CITIES[1]!,
+    () => resolveFrontendCity(CITIES, activeDestName) ?? CITIES[1]!,
     [activeDestName]
   );
+
+  // Report live Plan & Launch page state to Chitragupt
+  useEffect(() => {
+    reportScreenState({
+      page: "plan",
+      planning_mode: planningMode,
+      origin: planningMode === "city_to_city" ? originCity.name : null,
+      destination: destCity.name,
+    });
+  }, [destCity.name, originCity.name, planningMode, reportScreenState]);
+
+  // Execute live Chitragupt micro-controls on Plan & Launch
+  useEffect(() => {
+    if (!lastUIControlEvent) return;
+    const { action } = lastUIControlEvent;
+    const p = action.payload ?? {};
+    if (action.type === "set_planning_mode" && p.mode) {
+      setPlanningMode(p.mode as PlanningMode);
+      if (p.origin) setActiveOriginName(String(p.origin));
+      if (p.destination) setActiveDestName(String(p.destination));
+    } else if (action.type === "set_multi_city_stops") {
+      setPlanningMode("multi_destination");
+    } else if (action.type === "patch_screen_form") {
+      const fk = String(p.field ?? "");
+      if (fk === "origin" && p.value) setActiveOriginName(String(p.value));
+      if (fk === "destination" && p.value) setActiveDestName(String(p.value));
+    } else if (action.type === "trigger_ui_control" && p.control === "swap_cities") {
+      setActiveOriginName(destCity.name);
+      setActiveDestName(originCity.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastUIControlEvent?.id]);
 
   useEffect(() => {
     let active = true;
