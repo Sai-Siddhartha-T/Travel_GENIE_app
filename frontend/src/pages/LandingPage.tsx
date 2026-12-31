@@ -289,8 +289,8 @@ export function LandingPage() {
           ref={heroContentRef}
           className={`pointer-events-auto my-auto space-y-5 py-6 ${showBottomCards ? "pb-48 md:pb-52" : ""}`}
         >
-          <div className="tg-glass-card max-w-3xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
-            <div className="hero-stagger flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
+          <div className="tg-glass-card mx-auto w-full max-w-4xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
+            <div className="hero-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
               <MapPin className="h-3.5 w-3.5" />
               {planningMode === "within_city" ? (
                 <span>{withinCity.name}, {withinCity.state}</span>
@@ -322,7 +322,7 @@ export function LandingPage() {
                 ? `${origin.name} to ${destination.name}`
                 : `${origin.name} — Explore India`}
             </h1>
-            <p className="hero-stagger max-w-2xl text-sm font-medium leading-relaxed text-slate-950 sm:text-base">
+            <p className="hero-stagger mx-auto max-w-2xl text-sm font-medium leading-relaxed text-slate-950 sm:text-base">
               {planningMode === "within_city"
                 ? withinCity.description
                 : planningMode === "multi_destination"
@@ -341,7 +341,7 @@ export function LandingPage() {
 
             {/* Single-city 4 famous places photo cards when City-to-City has no destination picked yet */}
             {planningMode === "city_to_city" && !destination && (
-              <div className="hero-stagger grid max-w-4xl grid-cols-2 gap-3 pt-2 sm:grid-cols-4">
+              <div className="hero-stagger mx-auto grid max-w-4xl grid-cols-2 gap-3 pt-2 text-left sm:grid-cols-4">
                 {originPlaces.map((place, idx) => (
                   <div
                     key={place.name}
