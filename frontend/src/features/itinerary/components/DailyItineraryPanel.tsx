@@ -11,6 +11,21 @@ interface DailyItineraryPanelProps {
   onSelectDay: (day: number) => void;
   selectedPlaceId: string | null;
   onSelectPlace: (placeId: string) => void;
+  destinations?: Array<{
+    destination_name: string;
+    stay_days: number;
+    arrival_date?: string;
+    departure_date?: string;
+    transport_from_name?: string | null;
+    transport_mode_in?: string | null;
+    check_in_out_note?: string;
+    transport_in?: {
+      duration_label?: string;
+      fare_per_person_inr?: number | null;
+      is_live_quote?: boolean;
+      source?: string;
+    };
+  }>;
 }
 
 function formatTime(iso?: string | null): string {
@@ -51,6 +66,7 @@ export function DailyItineraryPanel({
   onSelectDay,
   selectedPlaceId,
   onSelectPlace,
+  destinations = [],
 }: DailyItineraryPanelProps) {
   const maxVisitDay = visits.reduce((m, v) => Math.max(m, v.day), 1);
   const numDays = Math.max(totalDays ?? 1, maxVisitDay);
@@ -108,6 +124,37 @@ export function DailyItineraryPanel({
           ))}
         </div>
       </div>
+
+      {/* Sequential Multi-City Leg Banner for selected day */}
+      {destinations.length > 1 && (() => {
+        let cursor = 1;
+        const matched = destinations.find((d) => {
+          const end = cursor + Math.max(1, d.stay_days) - 1;
+          const hit = selectedDay >= cursor && selectedDay <= end;
+          cursor = end + 1;
+          return hit;
+        });
+        if (!matched) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-900/25 bg-emerald-900/10 px-3.5 py-2.5 text-xs text-ink">
+            <div className="space-y-0.5">
+              <p className="font-bold text-emerald-950">
+                {matched.transport_from_name
+                  ? `${matched.transport_from_name} → ${matched.destination_name}`
+                  : `Stay in ${matched.destination_name}`}
+                {matched.transport_mode_in ? ` • ${matched.transport_mode_in}` : ""}
+                {matched.transport_in?.duration_label ? ` (${matched.transport_in.duration_label})` : ""}
+              </p>
+              {matched.check_in_out_note && (
+                <p className="text-[11px] text-ink-muted">{matched.check_in_out_note}</p>
+              )}
+            </div>
+            <span className="rounded-full border border-white/60 bg-white/45 px-2.5 py-0.5 text-[10px] font-bold text-ink">
+              {matched.transport_in?.is_live_quote ? "Live Quote" : "Reference Estimate"}
+            </span>
+          </div>
+        );
+      })()}
 
       {dayVisits.length === 0 && plannedCustomPlaces.length === 0 && (
         <p className="rounded-xl border border-border bg-surface-muted/40 p-4 text-xs text-ink-muted">

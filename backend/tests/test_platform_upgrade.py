@@ -43,8 +43,8 @@ def test_01_fifty_destination_registry_and_api_parity() -> None:
         assert pd["count"] == 50
         cc = pd["coverage_counts"]
         assert cc["has_curated_landmarks"] == 50
-        assert cc["has_extended_attractions"] == 20
-        assert cc["has_curated_food_catalog"] == 20
+        assert cc["has_extended_attractions"] == 50
+        assert cc["has_curated_food_catalog"] == 50
         assert cc["has_local_hero_image"] == 20
         assert all(
             d["supports_within_city"]
@@ -52,12 +52,10 @@ def test_01_fifty_destination_registry_and_api_parity() -> None:
             and d["supports_live_replanning"]
             and d["supports_chitragupt"]
             and d["has_curated_landmarks"]
+            and d["has_extended_attractions"]
+            and d["has_curated_food_catalog"]
             for d in pd["destinations"]
         )
-        missing_food_orig = sorted(
-            d["id"] for d in pd["destinations"] if d["is_original_twenty"] and not d["has_curated_food_catalog"]
-        )
-        assert missing_food_orig == ["manali", "pondicherry", "srinagar"]
 
     # Alias checks across original 20 + new 30
     for q, expected_id in [
@@ -319,19 +317,22 @@ def test_04_live_replanning_progress_locking_diff_and_restore() -> None:
 
 def test_05_langchain_tools_and_chitragupt_platform_commands() -> None:
     lc_tools = get_langchain_planning_tools()
-    assert len(lc_tools) == 3
+    assert len(lc_tools) == 4
     names = {t.name for t in lc_tools}
     assert "lookup_indian_destination" in names
     assert "estimate_intercity_leg" in names
+    assert "validate_sequential_journey" in names
     res = next(t for t in lc_tools if t.name == "lookup_indian_destination").invoke({"query": "Munnar"})
     assert res["found"] is True and res["id"] == "munnar"
+    jv = next(t for t in lc_tools if t.name == "validate_sequential_journey").invoke({"destinations": ["Pune", "Goa", "Kochi"]})
+    assert jv["valid"] is True and len(jv["legs"]) == 2
 
     with TestClient(app) as client:
         sess = client.post("/api/chitragupt/sessions", json={"language_code": "en", "current_page": "/plan"})
         assert sess.status_code == 200, sess.text
         assert sess.json()["tools_count"] >= 54
 
-        # Within-city command via Chitragupt
+        # Within-city command via Chitragupt (verifies OR-Tools CP-SAT wired end-to-end!)
         rw = client.post(
             "/api/chitragupt/command",
             json={"text": "Explore Pune for 3 days sightseeing under 12000", "current_page": "/plan", "language_code": "en"},
@@ -350,3 +351,51 @@ def test_05_langchain_tools_and_chitragupt_platform_commands() -> None:
         d_m = rm.json()
         assert any(t["tool_name"] == "create_multi_destination_trip" for t in d_m["executed_tools"])
         assert d_m["trip_id"] is not None
+        mid = d_m["trip_id"]
+        m_sess = d_m["session_id"]
+        m_bind = next(a for a in d_m["ui_actions"] if a["type"] == "bind_trip")
+        m_hdr = {
+            "X-Chitragupt-Session-Token": d_m["session_access_token"],
+            "X-Trip-Access-Token": m_bind["trip_access_token"],
+        }
+
+        # Add Udaipur after Goa, update Munnar duration, remove Kochi, compare versions!
+        r_add = client.post(
+            "/api/chitragupt/command",
+            headers=m_hdr,
+            json={"session_id": m_sess, "trip_id": mid, "text": "Add Udaipur after Goa for 2 days", "current_page": f"/trips/{mid}/itinerary", "language_code": "en"},
+        )
+        assert r_add.status_code == 200, r_add.text
+        assert any(t["tool_name"] == "add_destination_to_trip" for t in r_add.json()["executed_tools"])
+
+        r_dur = client.post(
+            "/api/chitragupt/command",
+            headers=m_hdr,
+            json={"session_id": m_sess, "trip_id": mid, "text": "Spend 3 days in Munnar", "current_page": f"/trips/{mid}/itinerary", "language_code": "en"},
+        )
+        assert r_dur.status_code == 200, r_dur.text
+        assert any(t["tool_name"] == "update_destination_duration" for t in r_dur.json()["executed_tools"])
+
+        r_rem = client.post(
+            "/api/chitragupt/command",
+            headers=m_hdr,
+            json={"session_id": m_sess, "trip_id": mid, "text": "Remove Kochi and extend Goa by 1 day", "current_page": f"/trips/{mid}/itinerary", "language_code": "en"},
+        )
+        assert r_rem.status_code == 200, r_rem.text
+        assert any(t["tool_name"] == "remove_destination_from_trip" for t in r_rem.json()["executed_tools"])
+
+        r_done = client.post(
+            "/api/chitragupt/command",
+            headers=m_hdr,
+            json={"session_id": m_sess, "trip_id": mid, "text": "I finished Shaniwar Wada on day 1", "current_page": f"/trips/{mid}/itinerary", "language_code": "en"},
+        )
+        assert r_done.status_code == 200, r_done.text
+        assert any(t["tool_name"] == "mark_activity_completed" for t in r_done.json()["executed_tools"])
+
+        r_cmp = client.post(
+            "/api/chitragupt/command",
+            headers=m_hdr,
+            json={"session_id": m_sess, "trip_id": mid, "text": "What changed compared to previous itinerary", "current_page": f"/trips/{mid}/itinerary", "language_code": "en"},
+        )
+        assert r_cmp.status_code == 200, r_cmp.text
+        assert any(t["tool_name"] == "compare_itinerary_versions" for t in r_cmp.json()["executed_tools"])

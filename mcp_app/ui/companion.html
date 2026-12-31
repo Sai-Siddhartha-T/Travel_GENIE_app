@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Travel-Genie Companion</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--color-background-primary, #f8fafc);
+        color: var(--color-text-primary, #0f172a);
+        font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+      .shell { display: flex; flex-direction: column; gap: 12px; }
+      .header {
+        display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 12px 14px;
+        border: 1px solid var(--color-border-primary, #cbd5e1);
+        border-radius: 12px;
+        background: var(--color-background-secondary, #ffffff);
+      }
+      .title { margin: 0; font-size: 16px; font-weight: 700; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+        background: var(--color-background-info, #e0f2fe);
+        color: var(--color-text-info, #075985);
+      }
+      .badge.ok {
+        background: var(--color-background-success, #dcfce7);
+        color: var(--color-text-success, #166534);
+      }
+      .controls {
+        display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      }
+      input, select, button {
+        font: inherit; border-radius: 8px;
+        border: 1px solid var(--color-border-primary, #cbd5e1);
+        padding: 6px 10px;
+        background: var(--color-background-primary, #ffffff);
+        color: var(--color-text-primary, #0f172a);
+      }
+      button {
+        cursor: pointer; font-weight: 600;
+        background: #065f46; color: #ecfdf5; border-color: #065f46;
+      }
+      button.ghost {
+        background: var(--color-background-secondary, #f1f5f9);
+        color: var(--color-text-primary, #0f172a);
+        border-color: var(--color-border-primary, #cbd5e1);
+      }
+      .grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px;
+      }
+      .card {
+        padding: 10px 12px; border-radius: 10px;
+        border: 1px solid var(--color-border-primary, #cbd5e1);
+        background: var(--color-background-secondary, #ffffff);
+        cursor: pointer;
+        text-align: left;
+      }
+      .card:hover { border-color: #065f46; }
+      .card-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--color-text-primary, #0f172a); }
+      .card-sub { margin: 2px 0 0; font-size: 11px; color: var(--color-text-secondary, #475569); }
+      .panel {
+        padding: 12px 14px; border-radius: 12px;
+        border: 1px solid var(--color-border-primary, #cbd5e1);
+        background: var(--color-background-secondary, #ffffff);
+      }
+      .muted { color: var(--color-text-secondary, #64748b); font-size: 12px; }
+      ul { margin: 6px 0 0; padding-left: 18px; }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <div class="header">
+        <div>
+          <h1 class="title">Travel-Genie Companion</h1>
+          <div class="muted" id="subtitle">Loading 50 Indian destinations...</div>
+        </div>
+        <span id="status-badge" class="badge">Connecting</span>
+      </div>
+
+      <div class="panel">
+        <div class="controls">
+          <input id="search" type="search" placeholder="Filter places (e.g. Munnar, Jaipur)..." style="flex:1; min-width:160px;" />
+          <input id="route-input" type="text" value="Pune, Goa, Kochi" placeholder="Route stops (comma-separated)" style="flex:1; min-width:180px;" />
+          <button id="plan-route-btn" type="button">Estimate Legs</button>
+        </div>
+        <div id="route-output" class="muted" style="margin-top:8px;"></div>
+      </div>
+
+      <div id="detail" class="panel" style="display:none;"></div>
+      <div id="grid" class="grid"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

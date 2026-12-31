@@ -18,6 +18,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.langchain_tools import get_langchain_planning_tools
+from app.agents.specialists import (
+    AttractionSummary,
+    DestinationResearchContext,
+    SpecialistRequest,
+    run_bounded_specialist,
+)
 from app.core.config import settings
 from app.data.destinations import (
     DestinationSpec,
@@ -34,13 +41,19 @@ from app.db.models.trip_extensions import ActivityProgress, TripDestination, Tri
 from app.db.models.user import User
 from app.db.models.workflow_registry import WorkflowRegistry
 from app.db.models.workflow_run import WorkflowRun
+from app.schemas.attraction import Attraction
+from app.schemas.optimization import AvailableDay, OptimizationRequest, Selection
 from app.schemas.planning import (
     DestinationStopInput,
     MultiDestinationTripCreateRequest,
     UpdateDestinationsRequest,
     WithinCityTripCreateRequest,
 )
+from app.schemas.route import Point, Route
+from app.schemas.travel import TravelRequest
+from app.services.optimization import optimize_itinerary
 from app.services.trip_events import publish_trip_event
+from app.tools.attraction_server import get_attraction_provider, get_routes_provider
 
 
 def _utcnow() -> datetime:
@@ -241,6 +254,332 @@ def _build_local_day_schedule(
     return visits, routes
 
 
+def _optimize_with_ortools(
+    dest: DestinationSpec,
+    *,
+    start_date: date,
+    stay_days: int,
+    starting_day_number: int,
+    interests: list[str],
+    pinned_names: list[str],
+    budget_inr: float,
+    travellers: int,
+    travel_mode: str = "DRIVE",
+    candidate_stops: list[dict[str, Any]] | None = None,
+    live_routes: dict[tuple[str, str], Route] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Run the existing deterministic OR-Tools CP-SAT solver for a destination segment.
+
+    Falls back to nearest-neighbor heuristic only if CP-SAT returns incomplete/infeasible.
+    """
+    pool = list(candidate_stops) if candidate_stops else get_landmarks_for_destination(dest.id)
+    interest_low = {i.casefold() for i in interests}
+    pinned_set = {p.strip().casefold() for p in pinned_names if p.strip()}
+
+    # Ensure custom pinned names exist in the pool
+    known_low = {str(o["name"]).casefold() for o in pool}
+    for pname in pinned_names:
+        clean = pname.strip()
+        if clean and clean.casefold() not in known_low:
+            pool.insert(
+                0,
+                {
+                    "place_id": f"pinned-{dest.id}-{abs(hash(clean)) % 99999}",
+                    "name": clean,
+                    "category": "Pinned",
+                    "latitude": dest.latitude,
+                    "longitude": dest.longitude,
+                    "rating": 5.0,
+                    "opening_hours_status": "not_verified",
+                    "source": "user_provided",
+                    "visit_duration_minutes": 75,
+                    "city": dest.name,
+                    "destination_id": dest.id,
+                },
+            )
+            known_low.add(clean.casefold())
+
+    if not pool:
+        return [], [], "no_candidates"
+
+    # Cap candidate pool to keep CP-SAT fast & well-balanced (3 stops/day target + spare options)
+    pool.sort(
+        key=lambda x: (
+            0 if str(x["name"]).casefold() in pinned_set else 1,
+            0 if str(x.get("category") or "").casefold() in interest_low else 1,
+            -float(x.get("rating") or 4.0),
+        )
+    )
+    selected_pool = pool[: min(len(pool), max(6, stay_days * 3))]
+    t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE", "TWO_WHEELER", "TRANSIT") else "DRIVE"
+    now = _utcnow()
+
+    # Build deduplicated Selections & pairwise Routes
+    selections: list[Selection] = []
+    seen_ids: set[str] = set()
+    mandated_ids: list[str] = []
+    stop_meta: dict[str, dict[str, Any]] = {}
+    for raw in selected_pool:
+        base_pid = str(raw["place_id"])
+        pid = f"{base_pid}-seg{starting_day_number}"
+        if pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        is_pin = str(raw["name"]).casefold() in pinned_set
+        dur = max(30, min(180, int(raw.get("visit_duration_minutes") or 75)))
+        attr = Attraction(
+            place_id=pid,
+            name=str(raw["name"]),
+            latitude=float(raw["latitude"]),
+            longitude=float(raw["longitude"]),
+            category=str(raw.get("category") or "Sightseeing"),
+            opening_hours_status="not_verified",
+            source=str(raw.get("source") or "curated_city_catalog"),
+            visit_duration_minutes=dur,
+            city=dest.name,
+            country="IN",
+            rating=float(raw["rating"]) if raw.get("rating") is not None else None,
+        )
+        sel = Selection(
+            attraction=attr,
+            confirmed_country="IN",
+            visit_minutes=dur,
+            admission_paise=0,
+            priority=10 if is_pin else (6 if str(raw.get("category") or "").casefold() in interest_low else 3),
+            pinned_day=1 if is_pin else None,
+        )
+        selections.append(sel)
+        stop_meta[pid] = {**raw, "is_pinned": is_pin}
+        if is_pin:
+            mandated_ids.append(pid)
+
+    routes_in: list[Route] = []
+    for a in selections:
+        for b in selections:
+            if a.attraction.place_id == b.attraction.place_id:
+                continue
+            key = (a.attraction.name.casefold(), b.attraction.name.casefold())
+            if live_routes and key in live_routes:
+                routes_in.append(live_routes[key])
+                continue
+            km = max(0.4, haversine_km(a.attraction.latitude, a.attraction.longitude, b.attraction.latitude, b.attraction.longitude) * 1.25)
+            secs = max(300.0, (km / 24.0) * 3600.0)
+            routes_in.append(
+                Route(
+                    origin=Point(latitude=a.attraction.latitude, longitude=a.attraction.longitude),
+                    destination=Point(latitude=b.attraction.latitude, longitude=b.attraction.longitude),
+                    travel_mode=t_mode,  # type: ignore[arg-type]
+                    distance_meters=int(round(km * 1000)),
+                    duration_seconds=round(secs, 1),
+                    route_status="available",
+                    source="mock_fixture",
+                    retrieved_at=now,
+                )
+            )
+
+    end_date = start_date + timedelta(days=max(0, stay_days - 1))
+    try:
+        opt_req = OptimizationRequest(
+            trip=TravelRequest(
+                origin=dest.name,
+                destination=dest.name,
+                departure_date=start_date,
+                return_date=end_date,
+                travellers=max(1, travellers),
+                interests=list(interests),
+                budget=max(1000.0, float(budget_inr)),
+                currency="INR",
+                travel_mode=t_mode,  # type: ignore[arg-type]
+            ),
+            selected=selections,
+            days=[AvailableDay(date=start_date + timedelta(days=i), start=540, end=1200) for i in range(stay_days)],
+            routes=routes_in,
+            travel_mode=t_mode,  # type: ignore[arg-type]
+            max_daily_travel_minutes=240,
+            default_visit_minutes=75,
+            allow_exclusions=True,
+            mandated_place_ids=mandated_ids,
+            transition_buffer_minutes=20,
+            return_to_hotel_on_checkout=False,
+        )
+        res = optimize_itinerary(opt_req)
+        if res.solver_optimality in ("optimal", "feasible") and any(d.visits for d in res.days):
+            out_visits: list[dict[str, Any]] = []
+            out_routes: list[dict[str, Any]] = []
+            for d_obj in res.days:
+                g_day = starting_day_number + d_obj.day_number - 1
+                for v_idx, sv in enumerate(d_obj.visits):
+                    meta = stop_meta.get(sv.place_id, {})
+                    slot_label = "Morning" if sv.arrival.hour < 12 else ("Afternoon" if sv.arrival.hour < 16 else "Evening")
+                    out_visits.append(
+                        {
+                            "day": g_day,
+                            "slot": slot_label,
+                            "place_id": sv.place_id,
+                            "base_place_id": meta.get("place_id", sv.place_id),
+                            "name": sv.name,
+                            "category": str(meta.get("category") or "Sightseeing"),
+                            "destination_id": dest.id,
+                            "destination_name": dest.name,
+                            "latitude": float(meta.get("latitude") or dest.latitude),
+                            "longitude": float(meta.get("longitude") or dest.longitude),
+                            "arrival": sv.arrival.isoformat(),
+                            "departure": sv.departure.isoformat(),
+                            "start_time": sv.arrival.strftime("%H:%M"),
+                            "end_time": sv.departure.strftime("%H:%M"),
+                            "visit_minutes": int(sv.visit_minutes),
+                            "duration_minutes": int(sv.visit_minutes),
+                            "estimated_cost": "0",
+                            "opening_hours_status": str(meta.get("opening_hours_status") or "not_verified"),
+                            "source": str(meta.get("source") or "curated_city_catalog"),
+                            "is_pinned": bool(meta.get("is_pinned")),
+                            "status": "NOT_STARTED",
+                            "optimizer": f"ortools_cpsat:{res.solver_optimality}",
+                        }
+                    )
+                for l_idx, leg in enumerate(d_obj.legs):
+                    if l_idx + 1 < len(d_obj.visits):
+                        orig_sv = d_obj.visits[l_idx]
+                        dest_sv = d_obj.visits[l_idx + 1]
+                        out_routes.append(
+                            {
+                                "day": g_day,
+                                "origin_place_id": orig_sv.place_id,
+                                "destination_place_id": dest_sv.place_id,
+                                "origin": {"latitude": leg.origin.latitude, "longitude": leg.origin.longitude},
+                                "destination": {"latitude": leg.destination.latitude, "longitude": leg.destination.longitude},
+                                "distance_meters": int(leg.distance_meters or 0),
+                                "distance_km": round(float(leg.distance_meters or 0) / 1000.0, 2),
+                                "duration_seconds": int(round(float(leg.duration_seconds or 0))),
+                                "duration_min": max(5, int(round(float(leg.duration_seconds or 0) / 60.0))),
+                                "travel_mode": leg.travel_mode,
+                                "route_status": leg.route_status,
+                                "source": leg.source,
+                                "geometry": leg.geometry,
+                            }
+                        )
+            return out_visits, out_routes, f"ortools_cpsat:{res.solver_optimality}"
+    except Exception:
+        pass
+
+    # Fallback: deterministic nearest-neighbor per day
+    fb_visits: list[dict[str, Any]] = []
+    fb_routes: list[dict[str, Any]] = []
+    for d in range(stay_days):
+        dv, dr = _build_local_day_schedule(
+            dest,
+            day_number=starting_day_number + d,
+            day_date=start_date + timedelta(days=d),
+            interests=interests,
+            pinned_names=pinned_names if d == 0 else [],
+            start_idx=d * 3,
+            travel_mode=travel_mode,
+        )
+        fb_visits.extend(dv)
+        fb_routes.extend(dr)
+    return fb_visits, fb_routes, "nearest_neighbor_fallback"
+
+
+async def _discover_live_attractions_and_routes(
+    dest: DestinationSpec,
+    *,
+    interests: list[str],
+    travel_mode: str = "DRIVE",
+) -> tuple[list[dict[str, Any]], dict[tuple[str, str], Route], str]:
+    """Use configured live .env providers (SerpAPI/Google Places & ORS) with safe curated fallback."""
+    if settings.environment.strip().lower() == "test":
+        return get_landmarks_for_destination(dest.id), {}, "curated_city_catalog"
+
+    stops: list[dict[str, Any]] = []
+    discovery_source = "curated_city_catalog"
+    if settings.attraction_provider not in ("mock", ""):
+        try:
+            prov = get_attraction_provider()
+            res = await prov.search(
+                dest.name,
+                list(interests) or ["Heritage"],
+                None,
+                None,
+                None,
+            )
+            for a in (getattr(res, "attractions", []) or [])[:12]:
+                stops.append(
+                    {
+                        "place_id": a.place_id,
+                        "name": a.name,
+                        "category": a.category,
+                        "latitude": a.latitude,
+                        "longitude": a.longitude,
+                        "rating": a.rating,
+                        "opening_hours_status": a.opening_hours_status,
+                        "source": a.source,
+                        "visit_duration_minutes": a.visit_duration_minutes or 75,
+                        "city": dest.name,
+                        "destination_id": dest.id,
+                    }
+                )
+            if stops:
+                discovery_source = stops[0]["source"]
+        except Exception:
+            stops = []
+    if not stops:
+        stops = get_landmarks_for_destination(dest.id)
+
+    live_routes: dict[tuple[str, str], Route] = {}
+    if settings.routes_provider == "ors" or (
+        settings.ors_api_key and settings.ors_api_key.get_secret_value().strip() and settings.routes_provider != "mock"
+    ):
+        try:
+            from app.schemas.route import MatrixInput
+            pts = [Point(latitude=float(s["latitude"]), longitude=float(s["longitude"])) for s in stops[:6]]
+            if len(pts) >= 2:
+                rprov = get_routes_provider()
+                t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE") else "DRIVE"
+                mat = await rprov.matrix(MatrixInput(origins=pts, destinations=pts, travel_mode=t_mode))  # type: ignore[arg-type]
+                for i, row in enumerate(mat.rows):
+                    for j, rt in enumerate(row):
+                        if i != j and rt.route_status == "available":
+                            live_routes[(str(stops[i]["name"]).casefold(), str(stops[j]["name"]).casefold())] = rt
+        except Exception:
+            live_routes = {}
+
+    return stops, live_routes, discovery_source
+
+
+async def _run_destination_specialist_safe(
+    trip_id: UUID,
+    dest_name: str,
+    interests: list[str],
+    visits: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Invoke bounded AutoGen DestinationResearch specialist safely."""
+    try:
+        summaries = [
+            AttractionSummary(
+                name=str(v.get("name")),
+                category=str(v.get("category") or "Sightseeing"),
+                source=str(v.get("source") or "curated_city_catalog"),
+            )
+            for v in visits[:8]
+        ]
+        sreq = SpecialistRequest(
+            trip_id=trip_id,
+            specialist="destination_research",
+            user_question=f"Summarize highlights and pacing tips for {dest_name} ({', '.join(interests[:3]) or 'general'}).",
+            context=DestinationResearchContext(
+                trip_id=trip_id,
+                destination=dest_name,
+                interests=list(interests),
+                attractions=summaries,
+            ),
+            timeout_seconds=12.0,
+        )
+        res = await run_bounded_specialist(sreq)
+        return res.model_dump(mode="json") if hasattr(res, "model_dump") else {"status": "completed"}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "degraded", "note": str(exc)[:120]}
+
+
 def _safe_food_picks(dest: DestinationSpec) -> list[dict[str, Any]]:
     try:
         spots = query_food_cafes(city=dest.name)
@@ -423,19 +762,27 @@ async def create_within_city_trip(
 
     visits: list[dict[str, Any]] = []
     routes: list[dict[str, Any]] = []
-    for d in range(1, total_days + 1):
-        d_date = req.departure_date + timedelta(days=d - 1)
-        dv, dr = _build_local_day_schedule(
-            spec,
-            day_number=d,
-            day_date=d_date,
-            interests=req.interests,
-            pinned_names=req.pinned_places if d == 1 else [],
-            start_idx=(d - 1) * 3,
-            travel_mode=req.local_transport_preference or "DRIVE",
-        )
-        visits.extend(dv)
-        routes.extend(dr)
+    candidate_stops, live_routes, discovery_source = await _discover_live_attractions_and_routes(
+        spec,
+        interests=req.interests,
+        travel_mode=req.local_transport_preference or "DRIVE",
+    )
+    # Invoke LangChain-Core StructuredTool validation on canonical destination
+    lc_tools = {t.name: t for t in get_langchain_planning_tools()}
+    lc_lookup = lc_tools["lookup_indian_destination"].invoke({"query": spec.name})
+    visits, routes, optimizer_status = _optimize_with_ortools(
+        spec,
+        start_date=req.departure_date,
+        stay_days=total_days,
+        starting_day_number=1,
+        interests=req.interests,
+        pinned_names=req.pinned_places,
+        budget_inr=req.budget,
+        travellers=req.travellers,
+        travel_mode=req.local_transport_preference or "DRIVE",
+        candidate_stops=candidate_stops,
+        live_routes=live_routes,
+    )
 
     trip, run, access_token = await _create_base_trip_shell(
         session,
@@ -450,6 +797,21 @@ async def create_within_city_trip(
         interests=req.interests,
     )
     await publish_trip_event(trip.id, "trip_planning_started", {"mode": "within_city", "destination": spec.name})
+    await publish_trip_event(
+        trip.id,
+        "destination_search_completed",
+        {"destination": spec.name, "candidates": len(candidate_stops), "source": discovery_source},
+    )
+    await publish_trip_event(
+        trip.id,
+        "itinerary_generation_progress",
+        {"stage": "schedule_optimized", "optimizer": optimizer_status, "stops": len(visits)},
+    )
+    specialist_summary = (
+        await _run_destination_specialist_safe(trip.id, spec.name, req.interests, visits)
+        if settings.environment.strip().lower() != "test"
+        else {"status": "skipped_in_test"}
+    )
 
     dest_row = TripDestination(
         id=uuid4(),
@@ -500,7 +862,11 @@ async def create_within_city_trip(
             "local_buffer_inr": max(0, int(req.budget * 0.15)),
         },
         "total_days": total_days,
-        "warnings": [],
+        "discovery_source": discovery_source,
+        "optimizer_status": optimizer_status,
+        "langchain_lookup_verified": bool(lc_lookup.get("found")),
+        "specialist_summary": specialist_summary,
+        "warnings": [] if optimizer_status.startswith("ortools_cpsat") else ["Used fallback route ordering because schedule constraints were tight."],
     }
     digest = await _persist_proposal_and_progress(
         session,
@@ -583,20 +949,20 @@ def _assemble_multi_destination_plan(
         food_picks = _safe_food_picks(sp)
 
         local_names: list[str] = []
-        for local_d in range(stay_days):
-            cur_date = arr_date + timedelta(days=local_d)
-            dv, dr = _build_local_day_schedule(
-                sp,
-                day_number=global_day,
-                day_date=cur_date,
-                interests=interests,
-                pinned_names=st.pinned_places if local_d == 0 else [],
-                start_idx=local_d * 3,
-            )
-            visits.extend(dv)
-            routes.extend(dr)
-            local_names.extend([v["name"] for v in dv])
-            global_day += 1
+        dv, dr, seg_opt = _optimize_with_ortools(
+            sp,
+            start_date=arr_date,
+            stay_days=stay_days,
+            starting_day_number=global_day,
+            interests=interests,
+            pinned_names=st.pinned_places,
+            budget_inr=alloc,
+            travellers=travellers,
+        )
+        visits.extend(dv)
+        routes.extend(dr)
+        local_names.extend([v["name"] for v in dv])
+        global_day += stay_days
 
         dest_items.append(
             {
@@ -616,6 +982,9 @@ def _assemble_multi_destination_plan(
                 "hotel": hotel_info,
                 "food_highlights": food_picks,
                 "local_stops": local_names,
+                "optimizer_status": seg_opt,
+                "check_in_out_note": f"Check-in ~14:00 on {arr_date.isoformat()} • Check-out ~11:00 on {dep_date.isoformat()}",
+                "transfer_buffer_minutes": 90 if idx > 0 else 0,
             }
         )
         cursor_date = dep_date + timedelta(days=1)
@@ -656,6 +1025,20 @@ async def create_multi_destination_trip(
         trip.id,
         "trip_planning_started",
         {"mode": "multi_destination", "route": " -> ".join(d["destination_name"] for d in dest_items)},
+    )
+    lc_tools = {t.name: t for t in get_langchain_planning_tools()}
+    lc_journey = lc_tools["validate_sequential_journey"].invoke(
+        {"destinations": [d["destination_name"] for d in dest_items]}
+    )
+    await publish_trip_event(
+        trip.id,
+        "destination_search_completed",
+        {"destinations_count": len(dest_items), "legs_count": len(legs), "valid": bool(lc_journey.get("valid"))},
+    )
+    await publish_trip_event(
+        trip.id,
+        "itinerary_generation_progress",
+        {"stage": "multi_city_optimized", "stops": len(visits)},
     )
 
     dest_rows = [

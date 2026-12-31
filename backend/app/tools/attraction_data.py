@@ -498,3 +498,44 @@ CITY_FAMOUS_ATTRACTIONS: dict[str, list[dict]] = {
         _p("atq", 20, "Harike Wetland Bird Sanctuary", 31.1586, 74.9619, "Nature"),
     ],
 }
+
+
+def _populate_registry_attractions() -> None:
+    """Extend CITY_FAMOUS_ATTRACTIONS to all 50 canonical destinations from the single registry."""
+    from app.data.destinations import FIFTY_DESTINATIONS
+
+    cat_map = {
+        "heritage": "Historical",
+        "historical": "Historical",
+        "fort": "Historical",
+        "palace": "Historical",
+        "temple": "Religious",
+        "spiritual": "Religious",
+        "religious": "Religious",
+        "museum": "Museum",
+        "park": "Park",
+        "garden": "Park",
+        "culture": "Culture",
+        "market": "Culture",
+        "shopping": "Culture",
+        "food": "Culture",
+        "entertainment": "Entertainment",
+    }
+    for spec in FIFTY_DESTINATIONS:
+        if spec.id in CITY_FAMOUS_ATTRACTIONS or spec.name.casefold() in CITY_FAMOUS_ATTRACTIONS:
+            continue
+        code = (spec.airport_code or spec.id[:3]).lower()
+        CITY_FAMOUS_ATTRACTIONS[spec.id] = [
+            _p(
+                code,
+                idx + 1,
+                lm.name,
+                lm.latitude,
+                lm.longitude,
+                cat_map.get(lm.category.casefold(), "Nature"),
+            )
+            for idx, lm in enumerate(spec.landmarks)
+        ]
+
+
+_populate_registry_attractions()

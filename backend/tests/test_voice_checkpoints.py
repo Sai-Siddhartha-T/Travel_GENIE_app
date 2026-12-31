@@ -201,8 +201,6 @@ def test_all_20_cities_and_frontend_aliases_supported() -> None:
         nxt = original_twenty[(idx + 1) % 20]["name"]
         assert resolve_city_name(city) == city
         assert len(get_curated_landmarks_for_city(city)) >= 6, f"missing landmarks: {city}"
-        if c["id"] in {"manali", "pondicherry", "srinagar"}:
-            continue
         assert len(query_hotels(city=city)) >= 4, f"missing hotels: {city}"
         assert len(query_food_cafes(city=city)) >= 4, f"missing food: {city}"
         assert len(query_travel_modes(origin=city, destination=nxt)) >= 4, f"missing travel: {city}->{nxt}"

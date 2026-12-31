@@ -1212,6 +1212,8 @@ async def _h_launch_plan_and_orchestrate(
     pax = int(draft["travellers"])
     tot_budget = float(draft["total_budget_inr"])
     interests = list(draft.get("interests") or ["Heritage", "Culture", "Food"])
+    if not draft.get("day_places"):
+        draft["day_places"] = build_auto_filled_day_places(dest, max(1, (ret - dep).days + 1))
 
     # 1. Start authoritative LangGraph + OR-Tools CP-SAT workflow
     req = TravelRequest(

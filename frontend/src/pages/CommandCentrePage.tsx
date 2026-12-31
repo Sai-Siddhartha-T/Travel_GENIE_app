@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { getTripProgress } from "../api/platform";
 import {
   getTrip,
   getTripItinerary,
@@ -49,6 +50,8 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  const [liveNotice, setLiveNotice] = useState<{ text: string; tone: "info" | "warn" | "ok" } | null>(null);
+
   // Real-time SSE updates for trip replanning, progress & new itinerary versions
   useEffect(() => {
     if (!tripId || typeof EventSource === "undefined") return;
@@ -59,8 +62,18 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
       void queryClient.invalidateQueries({ queryKey: ["trip-itinerary", tripId] });
       void queryClient.invalidateQueries({ queryKey: ["trip-progress", tripId] });
     };
-    es.addEventListener("itinerary_version_updated", invalidate);
-    es.addEventListener("replanning_completed", invalidate);
+    const show = (text: string, tone: "info" | "warn" | "ok" = "info") => {
+      setLiveNotice({ text, tone });
+      invalidate();
+    };
+    es.addEventListener("trip_planning_started", () => show("Planning your trip...", "info"));
+    es.addEventListener("destination_search_completed", () => show("Found places for your trip.", "info"));
+    es.addEventListener("itinerary_generation_progress", () => show("Organizing your daily schedule...", "info"));
+    es.addEventListener("replanning_started", () => show("Preparing your updated plan...", "info"));
+    es.addEventListener("approval_required", () => show("Updated plan ready — review and confirm before applying.", "warn"));
+    es.addEventListener("booking_conflict_detected", () => show("A saved booking may be affected. Nothing was changed automatically.", "warn"));
+    es.addEventListener("replanning_completed", () => show("Your updated plan has been saved.", "ok"));
+    es.addEventListener("itinerary_version_updated", () => show("Itinerary updated.", "ok"));
     es.addEventListener("progress_updated", invalidate);
     return () => {
       es.close();
@@ -112,6 +125,22 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
       return st && TERMINAL_STATES.has(st) ? false : 1500;
     },
   });
+
+  const progressQuery = useQuery({
+    queryKey: ["trip-progress", tripId],
+    queryFn: () => getTripProgress(tripId),
+    enabled: Boolean(tripId),
+  });
+
+  const progressMap = useMemo(() => {
+    const map: Record<string, { status?: string; is_pinned?: boolean }> = {};
+    for (const d of progressQuery.data?.days ?? []) {
+      for (const a of d.activities ?? []) {
+        map[a.place_id] = { status: a.status, is_pinned: a.is_pinned };
+      }
+    }
+    return map;
+  }, [progressQuery.data]);
 
   const trip = tripQuery.data;
 
@@ -230,6 +259,26 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
   }
 
   const proposal = itineraryQuery.data?.proposal ?? null;
+  const proposalExtras = (proposal ?? {}) as {
+    destinations?: Array<{
+      sequence_order?: number;
+      destination_name: string;
+      stay_days: number;
+      latitude?: number;
+      longitude?: number;
+      arrival_date?: string;
+      departure_date?: string;
+      transport_from_name?: string | null;
+      transport_mode_in?: string | null;
+      check_in_out_note?: string;
+      transport_in?: {
+        duration_label?: string;
+        fare_per_person_inr?: number | null;
+        is_live_quote?: boolean;
+        source?: string;
+      };
+    }>;
+  };
   const visits = proposal?.visits ?? [];
 
   // Dynamically sync selected stop whenever the user switches Day in Day-by-Day Itinerary
@@ -412,6 +461,28 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
               );
             })}
           </nav>
+
+          {liveNotice && (
+            <div
+              role="status"
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                liveNotice.tone === "warn"
+                  ? "border-amber-500/45 bg-amber-500/15 text-amber-950"
+                  : liveNotice.tone === "ok"
+                  ? "border-emerald-600/40 bg-emerald-500/15 text-emerald-950"
+                  : "border-white/60 bg-white/30 text-slate-950"
+              }`}
+            >
+              <span>{liveNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setLiveNotice(null)}
+                className="rounded px-1.5 py-0.5 text-[11px] font-bold hover:bg-white/40"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
         </div>
 
         {/* PAGE 1: Travel Mobility, Flights, Railways, Hotels & Ola Cabs */}
@@ -450,6 +521,7 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
                 onSelectDay={handleSelectDay}
                 selectedPlaceId={selectedVisit?.place_id ?? null}
                 onSelectPlace={setSelectedPlaceId}
+                destinations={proposalExtras.destinations}
               />
 
               <div className="grid gap-6 lg:grid-cols-12">
@@ -459,6 +531,9 @@ export function CommandCentrePage({ section = "itinerary" }: { section?: TripSec
                     selectedPlaceId={selectedVisit?.place_id ?? null}
                     onSelectPlace={setSelectedPlaceId}
                     hotel={proposal?.hotel}
+                    destinations={proposalExtras.destinations}
+                    progressMap={progressMap}
+                    selectedDay={selectedDay}
                   />
                 </div>
 

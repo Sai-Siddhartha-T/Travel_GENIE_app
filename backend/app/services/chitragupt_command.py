@@ -376,6 +376,84 @@ async def _fallback_plan_tools(
         plan.append(("calculate_remaining_trip_budget" if "budget" in lower else "get_trip_progress", {}))
         return plan
 
+    # Multi-destination editing commands (add / remove / reorder / update duration) on active trip
+    if trip is not None:
+        m_add = re.search(r"\badd\s+([a-z][a-z\s]{1,28}?)(?:\s+after\s+([a-z][a-z\s]{1,28}))?(?:\s+for\s+(\d{1,2})\s*days?)?(?:[.,]|$)", lower)
+        if m_add and "activity" not in lower and "place" not in lower and "stop" not in lower:
+            add_raw = m_add.group(1).strip()
+            after_raw = m_add.group(2).strip() if m_add.group(2) else None
+            stay_d = int(m_add.group(3)) if m_add.group(3) else 2
+            from app.data.destinations import resolve_destination as _rd
+            sp_add = _rd(add_raw)
+            if sp_add is not None:
+                sp_after = _rd(after_raw) if after_raw else None
+                plan.append((
+                    "add_destination_to_trip",
+                    {
+                        "destination": sp_add.name,
+                        "stay_days": stay_d,
+                        "after_destination": sp_after.name if sp_after else None,
+                    },
+                ))
+                return plan
+
+        m_rem = re.search(r"\b(?:remove|drop|delete)\s+([a-z][a-z\s]{1,28}?)(?:\s+and\s+extend\s+(?:my\s+)?([a-z][a-z\s]{1,28}?)(?:\s+stay)?\s+by\s+(\d{1,2})\s*days?)?(?:[.,]|$)", lower)
+        if m_rem and "activity" not in lower and "museum" not in lower and "stop" not in lower:
+            from app.data.destinations import resolve_destination as _rd
+            sp_rem = _rd(m_rem.group(1).strip())
+            if sp_rem is not None:
+                sp_ext = _rd(m_rem.group(2).strip()) if m_rem.group(2) else None
+                plan.append((
+                    "remove_destination_from_trip",
+                    {
+                        "destination": sp_rem.name,
+                        "extend_destination": sp_ext.name if sp_ext else None,
+                        "extra_days": int(m_rem.group(3)) if m_rem.group(3) else 0,
+                    },
+                ))
+                return plan
+
+        m_dur = re.search(r"\b(?:spend|stay|change)\s+(?:(\d{1,2})\s*days?\s+in\s+([a-z][a-z\s]{1,28})|([a-z][a-z\s]{1,28}?)(?:\s+stay)?\s+to\s+(\d{1,2})\s*days?)", lower)
+        if m_dur:
+            from app.data.destinations import resolve_destination as _rd
+            days_val = int(m_dur.group(1) or m_dur.group(4))
+            city_raw = (m_dur.group(2) or m_dur.group(3) or "").strip()
+            sp_dur = _rd(city_raw)
+            if sp_dur is not None:
+                plan.append(("update_destination_duration", {"destination": sp_dur.name, "stay_days": days_val}))
+                return plan
+
+        m_done = re.search(r"\b(?:finished|completed|done with|mark)\s+([a-z0-9][a-z0-9\s'-]{2,40}?)(?:\s+as\s+(?:done|completed|complete))?(?:\s+on\s+day\s+(\d{1,2}))?(?:[.,]|$)", lower)
+        if m_done and any(w in lower for w in ("finished", "completed", "done", "complete")):
+            place_nm = m_done.group(1).strip()
+            if place_nm not in ("the first", "first", "day", "trip", "it", "this"):
+                plan.append(("mark_activity_completed", {"place_name": place_nm.title(), "day": int(m_done.group(2)) if m_done.group(2) else 1}))
+                return plan
+
+        m_skip = re.search(r"\bskip\s+([a-z0-9][a-z0-9\s'-]{2,40}?)(?:\s+on\s+day\s+(\d{1,2}))?(?:[.,]|$)", lower)
+        if m_skip and "next destination" not in lower and "destination" not in lower:
+            place_nm = m_skip.group(1).strip()
+            from app.data.destinations import resolve_destination as _rd
+            if _rd(place_nm) is None:
+                plan.append(("mark_activity_skipped", {"place_name": place_nm.title(), "day": int(m_skip.group(2)) if m_skip.group(2) else 1}))
+                return plan
+
+        if any(w in lower for w in ("reorder", "swap ")):
+            from app.data.destinations import resolve_destination as _rd
+            found_order: list[tuple[int, str]] = []
+            seen_ids: set[str] = set()
+            for c in sorted(_KNOWN_CITIES, key=len, reverse=True):
+                cl = c.casefold()
+                if re.search(rf"\b{re.escape(cl)}\b", lower):
+                    sp = _rd(c)
+                    if sp and sp.id not in seen_ids:
+                        seen_ids.add(sp.id)
+                        found_order.append((lower.index(cl), sp.name))
+            found_order.sort(key=lambda pair: pair[0])
+            if len(found_order) >= 2:
+                plan.append(("reorder_trip_destinations", {"destinations_order": [x[1] for x in found_order]}))
+                return plan
+
     # Multi-destination command (3+ distinct cities mentioned in one utterance)
     ordered_cities: list[str] = []
     seen_low: set[str] = set()
@@ -438,11 +516,12 @@ async def _fallback_plan_tools(
     active_cp = draft.get("next_checkpoint") or draft.get("active_checkpoint")
 
     # Handle bare conversational replies matching the current checkpoint (e.g. "3" for travellers, "6000" for travel budget!)
-    if active_cp == "travellers" and (pax is not None or solo_num_m):
+    wants_launch_now = any(w in lower for w in ("launch", "create trip", "complete all", "go ahead"))
+    if active_cp == "travellers" and (pax is not None or solo_num_m) and budget is None and mode is None and not wants_launch_now and not budget_splits:
         val = pax if pax is not None else int(solo_num_m.group(1))
         plan.append(("update_plan_draft", {"travellers": val}))
         return plan
-    if active_cp in ("travel_budget", "hotel_budget", "food_budget", "misc_budget") and (budget is not None or solo_amount is not None):
+    if active_cp in ("travel_budget", "hotel_budget", "food_budget", "misc_budget") and (budget is not None or solo_amount is not None) and not wants_launch_now and not budget_splits:
         amt = budget if budget is not None else solo_amount
         upd: dict[str, Any] = {f"{active_cp}_inr": amt}
         if mode is not None:

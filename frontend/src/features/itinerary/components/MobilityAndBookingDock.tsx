@@ -469,7 +469,7 @@ export function MobilityAndBookingDock({
           ) : (
             <p className="text-xs text-ink-muted">
               {outboundFlightsQuery.isLoading || customFlightsMutation.isPending
-                ? "Fetching SerpApi flight feed..."
+                ? "Checking live flight options..."
                 : "Use Search Flights above or pick any of the 8 official Indian airlines above to book directly."}
             </p>
           )}
@@ -482,7 +482,7 @@ export function MobilityAndBookingDock({
           <div>
             <h2 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
               <Train className="h-5 w-5 text-emerald-900" />
-              Railways (IRCTC Trains) — {trip.origin} → {trip.destination}
+              Railways (IRCTC Trains) — {trip.origin ? `${trip.origin} → ${trip.destination}` : trip.destination}
             </h2>
             <p className="text-xs text-ink-muted">
               Journey on {trip.departure_date} for {trip.travellers} traveller(s).

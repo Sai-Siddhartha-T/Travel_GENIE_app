@@ -1348,7 +1348,7 @@ export function TripWizard({
                       <span className="font-semibold text-accent">Day {d}:</span>{" "}
                       {(dayPlaces[d] ?? []).length > 0
                         ? (dayPlaces[d] ?? []).join(", ")
-                        : "AI OR-Tools optimized stops"}
+                        : "Smartly ordered stops"}
                     </div>
                   ))}
                 </dd>

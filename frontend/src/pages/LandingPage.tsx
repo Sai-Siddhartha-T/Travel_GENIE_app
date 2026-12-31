@@ -1,8 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import gsap from "gsap";
-import { ArrowLeftRight, ArrowRight, Compass, Layers, MapPin, Search } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Layers, MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { listAllDestinations } from "../api/platform";
 import { Button } from "../components/ui/Button";
 import { useChitragupt } from "../features/chitragupt/ChitraguptProvider";
 import { CityVfxStage } from "../features/destinations/components/CityVfxStage";
@@ -10,6 +12,10 @@ import { CITIES, TRAVEL_CATEGORIES, getCityFamousPlaces } from "../features/dest
 import { getCitySceneConfig, loadCityHeroImage } from "../features/destinations/data/cityScenes";
 import { useCitySelection } from "../features/destinations/hooks/useCitySelection";
 import type { TravelCategory } from "../features/destinations/types";
+import {
+  PlanningModeSwitcher,
+  type PlanningMode,
+} from "../features/trips/components/PlanningModesPanel";
 import { useI18n } from "../i18n/translations";
 
 export function LandingPage() {
@@ -69,7 +75,15 @@ export function LandingPage() {
   }, [discoverCitySelection, selectOrigin, selectDestination]);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [planningMode, setPlanningMode] = useState<PlanningMode>("city_to_city");
+  const [withinCityName, setWithinCityName] = useState("Pune");
   const [searchQuery, setSearchQuery] = useState("");
+  const allDestQuery = useQuery({
+    queryKey: ["all-destinations"],
+    queryFn: listAllDestinations,
+    staleTime: 10 * 60 * 1000,
+  });
+  const allFiftyDestinations = allDestQuery.data?.items ?? [];
   const [selectedCategory, setSelectedCategory] = useState<TravelCategory | null>(null);
   const [originHero, setOriginHero] = useState<string | null>(null);
   const [destHero, setDestHero] = useState<string | null>(null);
@@ -128,6 +142,14 @@ export function LandingPage() {
   const activeScene = getCitySceneConfig((destination ?? origin).id);
 
   const handlePlanTrip = () => {
+    if (planningMode === "within_city") {
+      navigate(`/plan?mode=within_city&destination=${encodeURIComponent(withinCityName)}`);
+      return;
+    }
+    if (planningMode === "multi_destination") {
+      navigate("/plan?mode=multi_destination");
+      return;
+    }
     if (!destination) return;
     navigate(
       `/plan?origin=${encodeURIComponent(origin.name)}&destination=${encodeURIComponent(destination.name)}`
@@ -163,14 +185,7 @@ export function LandingPage() {
 
       {/* Foreground Glass Travel OS Controls */}
       <div className="pointer-events-none relative z-10 mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col justify-between px-6 py-7 sm:px-8">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-stone-950/70 px-3.5 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md">
-            <Compass className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Travel-Genie OS • India</span>
-            <span className="text-white/40">|</span>
-            <span className="text-white/75">{CITIES.length} Cities • 4 Famous Places Each</span>
-          </div>
-
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => setDrawerOpen((v) => !v)}
@@ -246,8 +261,14 @@ export function LandingPage() {
             )}
           </div>
 
+          {/* Planning Mode Selector on Landing Page */}
+          <div className="w-full">
+            <PlanningModeSwitcher mode={planningMode} onChange={setPlanningMode} />
+          </div>
+
           {/* Floating Glass Command Bar */}
           <div className="tg-glass-card rounded-2xl border border-white/60 bg-white/20 p-4 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
+            {planningMode === "city_to_city" ? (
             <div className="grid gap-3 md:grid-cols-[1fr_auto_1fr_auto] md:items-end">
               <div className="flex flex-col gap-1">
                 <label
@@ -316,6 +337,53 @@ export function LandingPage() {
                 {discoverCitySelection?.launching ? "Launching..." : t.launchTripOs}
               </Button>
             </div>
+            ) : planningMode === "within_city" ? (
+            <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="os-within-city"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-700"
+                >
+                  Choose City to Explore
+                </label>
+                <select
+                  id="os-within-city"
+                  value={withinCityName}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setWithinCityName(nextName);
+                    const match = CITIES.find((c) => c.name.toLowerCase() === nextName.toLowerCase());
+                    if (match) selectOrigin(match.id);
+                  }}
+                  className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-700 focus:outline-none"
+                >
+                  {allFiftyDestinations.length > 0
+                    ? allFiftyDestinations.map((d) => (
+                        <option key={d.id} value={d.name}>
+                          {d.name}, {d.state}
+                        </option>
+                      ))
+                    : CITIES.map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}, {c.state}
+                        </option>
+                      ))}
+                </select>
+              </div>
+              <Button variant="primary" size="lg" onClick={handlePlanTrip} className="w-full md:w-auto">
+                Explore {withinCityName}
+              </Button>
+            </div>
+            ) : (
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <p className="text-sm font-semibold text-slate-950">
+                Plan a connected journey across 2 to 10 Indian destinations in order.
+              </p>
+              <Button variant="primary" size="lg" onClick={handlePlanTrip} className="w-full md:w-auto">
+                Start Multi-City Trip
+              </Button>
+            </div>
+            )}
           </div>
 
           <AnimatePresence>

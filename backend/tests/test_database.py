@@ -1,6 +1,7 @@
 """Stage A verification tests for PostgreSQL persistence."""
 
 import asyncio
+import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -270,35 +271,54 @@ def test_workflow_registry_migration_backfills_existing_trip_workflow(db_engine)
     }
 
     try:
+        trip_id = uuid4()
+        user_id = uuid4()
         with Session(db_engine, expire_on_commit=False) as session, session.begin():
-            user = User(email=f"migration-{workflow_id}@example.com")
-            session.add(user)
-            session.flush()
-            trip = Trip(
-                user_id=user.id,
-                workflow_id=workflow_id,
-                status="proposal_pending",
-                origin=request_payload["origin"],
-                destination=request_payload["destination"],
-                departure_date=date.fromisoformat(request_payload["departure_date"]),
-                return_date=date.fromisoformat(request_payload["return_date"]),
-                travellers=request_payload["travellers"],
-                interests=request_payload["interests"],
-                budget=Decimal(str(request_payload["budget"])),
-                currency=request_payload["currency"],
-                access_token_hash="a" * 64,
+            # Insert using SQL matching the 0005 schema (before 0015 added trip_mode, etc.)
+            session.execute(
+                text(
+                    "INSERT INTO users (id, email, created_at, updated_at) "
+                    "VALUES (:id, :email, NOW(), NOW())"
+                ),
+                {"id": user_id, "email": f"migration-{workflow_id}@example.com"},
             )
-            session.add(trip)
-            session.flush()
-            trip_id = trip.id
-            session.add(
-                WorkflowRun(
-                    workflow_id=workflow_id,
-                    trip_id=trip.id,
-                    status="awaiting_review",
-                    itinerary_version=1,
-                    approval_status="pending",
-                )
+            session.execute(
+                text(
+                    "INSERT INTO trips (id, user_id, workflow_id, status, origin, destination, "
+                    "departure_date, return_date, travellers, interests, budget, currency, "
+                    "access_token_hash, created_at, updated_at) "
+                    "VALUES (:id, :user_id, :workflow_id, :status, :origin, :destination, "
+                    ":departure_date, :return_date, :travellers, CAST(:interests AS jsonb), :budget, "
+                    ":currency, :access_token_hash, NOW(), NOW())"
+                ),
+                {
+                    "id": trip_id,
+                    "user_id": user_id,
+                    "workflow_id": workflow_id,
+                    "status": "proposal_pending",
+                    "origin": request_payload["origin"],
+                    "destination": request_payload["destination"],
+                    "departure_date": date.fromisoformat(request_payload["departure_date"]),
+                    "return_date": date.fromisoformat(request_payload["return_date"]),
+                    "travellers": request_payload["travellers"],
+                    "interests": json.dumps(request_payload["interests"]),
+                    "budget": Decimal(str(request_payload["budget"])),
+                    "currency": request_payload["currency"],
+                    "access_token_hash": "a" * 64,
+                },
+            )
+            session.execute(
+                text(
+                    "INSERT INTO workflow_runs (workflow_id, trip_id, status, itinerary_version, "
+                    "approval_status, created_at, updated_at) "
+                    "VALUES (:workflow_id, :trip_id, :status, 1, :approval_status, NOW(), NOW())"
+                ),
+                {
+                    "workflow_id": workflow_id,
+                    "trip_id": trip_id,
+                    "status": "awaiting_review",
+                    "approval_status": "pending",
+                },
             )
 
         command.upgrade(config, "head")

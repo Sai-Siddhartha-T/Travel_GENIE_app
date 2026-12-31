@@ -591,8 +591,8 @@ def test_chitragupt_shimla_amritsar_autonomous_plan_and_launch() -> None:
         assert t1.status_code == 200, t1.text
         d1 = t1.json()
         assert d1["trip_id"] is None
-        assert any(t["tool_name"] == "update_plan_draft" for t in d1["executed_tools"])
-        assert any(a["type"] == "update_plan_draft" for a in d1["ui_actions"])
+        assert any(t["tool_name"] in ("update_plan_draft", "select_discover_cities") for t in d1["executed_tools"])
+        assert any(a["type"] in ("update_plan_draft", "select_discover_cities") for a in d1["ui_actions"])
         draft1 = d1["plan_draft"]
         assert draft1["origin"] == "Shimla"
         assert draft1["destination"] == "Amritsar"

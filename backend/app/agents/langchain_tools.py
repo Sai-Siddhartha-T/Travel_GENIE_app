@@ -31,6 +31,30 @@ class EstimateLegArgs(BaseModel):
     destination: str = Field(description="Next destination name or alias.")
 
 
+class ValidateJourneyArgs(BaseModel):
+    destinations: list[str] = Field(min_length=2, description="Ordered destination names or aliases.")
+
+
+def _validate_journey_fn(destinations: list[str]) -> dict[str, Any]:
+    resolved = []
+    missing = []
+    for raw in destinations:
+        sp = resolve_destination(raw)
+        if sp is None:
+            missing.append(raw)
+        else:
+            resolved.append(sp)
+    legs = []
+    for i in range(1, len(resolved)):
+        legs.append(estimate_leg_transport(resolved[i - 1], resolved[i]))
+    return {
+        "valid": len(missing) == 0 and len(resolved) >= 2,
+        "missing_destinations": missing,
+        "route_label": " → ".join(r.name for r in resolved),
+        "legs": legs,
+    }
+
+
 def _lookup_destination_fn(query: str) -> dict[str, Any]:
     spec = resolve_destination(query)
     if spec is None:
@@ -69,5 +93,11 @@ def get_langchain_planning_tools() -> list[StructuredTool]:
             func=_registry_status_fn,
             name="check_destination_registry_parity",
             description="Validate all 50 registered Indian destinations for coordinates, aliases, and landmark completeness.",
+        ),
+        StructuredTool.from_function(
+            func=_validate_journey_fn,
+            name="validate_sequential_journey",
+            description="Validate an ordered multi-city journey and compute consecutive N-1 -> N intercity legs.",
+            args_schema=ValidateJourneyArgs,
         ),
     ]
