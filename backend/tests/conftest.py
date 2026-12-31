@@ -71,7 +71,10 @@ def clean_tables(migrated_database):
             tables = connection.execute(
                 text(
                     "SELECT tablename FROM pg_tables "
-                    "WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
+                    "WHERE schemaname = 'public' "
+                    "AND tablename NOT IN ("
+                    "'alembic_version', 'catalog_hotels', 'catalog_food_cafes', 'catalog_travel_modes'"
+                    ")"
                 )
             ).scalars().all()
             if tables:

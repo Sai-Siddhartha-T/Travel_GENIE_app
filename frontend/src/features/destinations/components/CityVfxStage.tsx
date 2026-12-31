@@ -62,7 +62,7 @@ export function CityVfxStage({
   return (
     <div
       style={{ perspective: 1400 }}
-      className="relative flex h-[calc(100vh-3.5rem)] w-full flex-col justify-end overflow-hidden bg-stone-950"
+      className="relative flex h-full min-h-[16rem] w-full flex-col justify-end overflow-hidden bg-stone-950"
     >
       {/* Full-screen fitted VFX slideshow cycling through real photos of all 4 famous places */}
       <AnimatePresence mode="sync">

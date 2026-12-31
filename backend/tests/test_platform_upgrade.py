@@ -45,7 +45,7 @@ def test_01_fifty_destination_registry_and_api_parity() -> None:
         assert cc["has_curated_landmarks"] == 50
         assert cc["has_extended_attractions"] == 50
         assert cc["has_curated_food_catalog"] == 50
-        assert cc["has_local_hero_image"] == 20
+        assert cc["has_local_hero_image"] == 50
         assert all(
             d["supports_within_city"]
             and d["supports_multi_destination"]

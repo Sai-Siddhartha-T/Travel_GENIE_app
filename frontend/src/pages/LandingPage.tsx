@@ -217,15 +217,24 @@ export function LandingPage() {
         </div>
       ) : planningMode === "multi_destination" ? (
         <div
-          className="absolute inset-0 z-0 grid w-full"
+          className="absolute inset-0 z-0 grid h-full w-full"
           style={{
-            gridTemplateColumns: `repeat(${Math.min(multiCities.length, 4)}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${
+              multiCities.length <= 4
+                ? multiCities.length
+                : multiCities.length <= 6
+                ? 3
+                : multiCities.length <= 8
+                ? 4
+                : 5
+            }, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${multiCities.length <= 4 ? 1 : 2}, minmax(0, 1fr))`,
           }}
         >
-          {multiCities.slice(0, 4).map((city, idx) => (
+          {multiCities.map((city, idx) => (
             <div
               key={`multi-${idx}-${city.id}`}
-              className={`relative h-full w-full ${idx > 0 ? "border-l border-white/15" : ""}`}
+              className={`relative h-full w-full ${idx > 0 ? "border-l border-t border-white/15" : ""}`}
             >
               <CityVfxStage
                 city={city}
@@ -326,7 +335,7 @@ export function LandingPage() {
               {planningMode === "within_city"
                 ? `${withinCity.visualTheme} • ${withinCity.languages.join(" · ")}`
                 : planningMode === "multi_destination"
-                ? `${CITIES.length} destinations available • Showing ${Math.min(multiCities.length, 4)} of ${multiCities.length} live panels`
+                ? `${CITIES.length} destinations available • Showing all ${multiCities.length} selected city panels`
                 : `${(destination ?? origin).visualTheme} • ${(destination ?? origin).languages.join(" · ")}`}
             </p>
 
