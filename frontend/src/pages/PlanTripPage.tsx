@@ -110,8 +110,14 @@ export function PlanTripPage() {
       if (fk === "origin" && p.value) setActiveOriginName(String(p.value));
       if (fk === "destination" && p.value) setActiveDestName(String(p.value));
     } else if (action.type === "trigger_ui_control" && p.control === "swap_cities") {
-      setActiveOriginName(destCity.name);
-      setActiveDestName(originCity.name);
+      const nextOrig = destCity.name;
+      const nextDest = originCity.name;
+      setActiveOriginName(nextOrig);
+      setActiveDestName(nextDest);
+      navigate(
+        `/plan?origin=${encodeURIComponent(nextOrig)}&destination=${encodeURIComponent(nextDest)}`,
+        { replace: true }
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastUIControlEvent?.id]);

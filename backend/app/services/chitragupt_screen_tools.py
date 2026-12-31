@@ -219,8 +219,9 @@ def format_screen_state_block(screen_state: dict[str, Any] | None) -> str:
             ]
             lines.append(f"- Multi-city stops ({len(labels)}): {' -> '.join(labels)}")
     if clean.get("wizard_step") is not None:
+        human_step = int(clean["wizard_step"]) + 1
         lines.append(
-            f"- Plan wizard step: {clean.get('wizard_step')} ({clean.get('wizard_step_label') or ''})"
+            f"- Plan wizard step: Step {human_step} of 6 ({clean.get('wizard_step_label') or ''}) [0-based index={clean.get('wizard_step')}]"
         )
     if clean.get("language_code"):
         lines.append(f"- UI language: {clean.get('language_code')}")
