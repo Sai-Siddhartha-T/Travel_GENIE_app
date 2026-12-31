@@ -46,7 +46,8 @@ Travel-Genie unifies a **real-time speech-to-speech AI operating assistant (`GEN
 | :--- | :--- |
 | **Three Unified Planning Modes** | **Explore One City** (no origin required, zero intercity legs), **Multi-City Trip** (strict sequential `Destination N-1 → N` journeys with drag-and-drop reordering, configurable up to 10 stops), and **City to City** (full origin → destination planning with 6-step wizard). |
 | **Live Trip Replanning** | Active-trip progress tracking (`NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`, `SKIPPED`, `CANCELLED`, `RESCHEDULED`), pin protection, booking conflict detection, preview-before-apply diffs, immutable `v+1` commits on the same trip, version compare, and auditable rollback. |
-| **GENIE — CHITRAGUPT Voice & Agentic OS** | Native **`gemini-live-1`** speech-to-speech (WebRTC + ephemeral auth tokens + barge-in), **12 Indian languages + code-switching**, **automatic thinking-level selection** (`minimal` / `low` / `medium` / `high`), **54 authoritative tools**, persistent semantic memory, emotion-aware tone adaptation, and habit/intent profiling. |
+| **GENIE — CHITRAGUPT Voice & Agentic OS** | Native **`gemini-live-1`** speech-to-speech (WebRTC + ephemeral auth tokens + barge-in), **12 Indian languages + code-switching**, **automatic thinking-level selection** (`minimal` / `low` / `medium` / `high`), **61 authoritative tools** (incl. **7 live screen-awareness & UI control tools**), PII-redacted `LiveScreenState`, 2-frame `ui_verified` ACK loop, persistent per-user semantic memory, emotion-aware tone adaptation, and habit/intent profiling. |
+| **Production Hardening (P0/P1)** | Strict per-principal/guest tenant isolation (`owner_profile_id`), destination-aware multi-city replanning, unified preview-and-approval on active `PUT /destinations` (`202 awaiting_approval`), `409 Conflict` stale-version guard, stable `visit_id` diffing, recursive PII audit redaction, atomic single-use HITL token burn, 2-TX booking outbox claim/lease worker, honest 6-category budget ledger, and per-destination `coverage_matrix`. |
 | **Unified Multi-LLM Brain + World Knowledge** | Automatic failover across **Gemini → Groq → Ollama** via `default_registry`, grounded with live **SerpApi Google Search** outside-world context and full active trip/route/past-plan injection. |
 | **50 Canonical Indian Destinations** | Single Pydantic-validated registry ([destinations.py](backend/app/data/destinations.py)) uniting the original 20 + 30 newly added cities, towns, hill stations, and coastal/mountain regions with real GPS coordinates, aliases, landmarks, and parity checks. |
 | **Mobility, Stays, Food & Ola Cab** | 8 official Indian airlines direct booking links (IndiGo, Air India, Air India Express, Akasa Air, SpiceJet, Fly91, Star Air, IndiaOne Air), SerpApi flight feed, IRCTC train schedules, budget-strict hotels & cafés, **GPS "Find Places/Hotels Near Me"**, and HITL-gated **Ola Web Deep Link** booking. |
@@ -74,7 +75,7 @@ flowchart TB
         API["REST Routers: Core, Platform (v1), Catalog, Chitragupt"]
         BRAIN["Unified Multi-LLM Brain (Gemini -> Groq -> Ollama + SerpApi)"]
         THINK["ThinkingLevelSelector (minimal | low | medium | high)"]
-        TOOLS["54-Tool Authoritative Chitragupt Registry"]
+        TOOLS["61-Tool Authoritative Chitragupt Registry\n(incl. 7 Live Screen-Control Tools)"]
         MODES["trip_modes.py + trip_replanning.py + trip_events.py"]
         LG["LangGraph 1.2 Workflow + Checkpoint Recovery"]
         AG["AutoGen 0.7.5 Bounded Specialists"]
@@ -88,12 +89,12 @@ flowchart TB
     end
 
     subgraph Data["Dual PostgreSQL Persistence"]
-        MAINDB[("travel_genie (Alembic 0001-0015)\nTrips, Multi-Dest, Progress, Replanning, Versions, Memory, Audit")]
+        MAINDB[("travel_genie (Alembic 0001-0016)\nTrips (owner_profile_id), Multi-Dest, Progress (visit_id), Replanning, Versions, Memory, Outbox Leases, Audit")]
         CATDB[("travel_genie_catalog (pgvector 0.5.1)\nTravel Modes, Hotels, Food/Cafes, Forms, Tickets")]
     end
 
     DOCK <-->|"Ephemeral Auth Token"| GLIVE
-    DOCK <-->|"Commands / HITL Confirm"| API
+    DOCK <-->|"Commands / HITL Confirm / ui_verified ACK"| API
     UI <-->|"REST + SSE Live Sync"| API
     SSE --> UI
     API --> THINK --> LG
@@ -160,8 +161,12 @@ flowchart LR
 
 Mandatory guarantees enforced in [trip_replanning.py](backend/app/services/trip_replanning.py):
 
+- **Destination-aware multi-city replanning** — resolves `day -> destination_id` (never `trip.destination` for earlier stops); completed and active historical destinations remain immutable.
+- **Unified approval gate** — `PUT /api/v1/trips/{trip_id}/destinations` on active or booked trips routes through preview + conflict check (`HTTP 202 awaiting_approval`) instead of mutating silently.
+- **Optimistic concurrency & locking** — approvals lock `Trip`, `WorkflowRun`, and `ReplanningRequest` (`FOR UPDATE`) and reject stale `base_version != current_version` with **`HTTP 409 Conflict`**.
+- **Stable `visit_id` identity** — activity progress (`activity_progress.visit_id`), version diffs, and migrations match by stable `visit_id` first (never attraction name alone).
+- **Honest multi-city budget ledger & route provenance** — counts `hotel_nights = max(0, stay_days - 1)`, preserves unknown transport fares as `None` (`budget_completeness="partial"`), enforces `sum(allocated_budget) <= total_budget` across a 6-category `budget_ledger`, tags synthetic legs `haversine_city_estimate`, and supports `optimize_for: "balanced" | "budget" | "fastest"` on CP-SAT optimization.
 - **No clock-based completion guesses** — activities only become `COMPLETED` or `SKIPPED` via explicit user action.
-- **Completed & in-progress protection** — finished days/stops remain immutable historical records and carry forward keyed by `(day, place_name)` so duplicate landmarks on later days never overwrite a completed Day 1 stop.
 - **Confirmed booking protection** — changes affecting authorized/confirmed `booking_proposals` or `booking_records` emit explicit warnings and **never** cancel or modify an external booking automatically.
 - **Non-destructive previews & rollback** — every replan previews first (`awaiting_approval`); approval commits `v+1` on the same `trip_id`. Restoring an earlier version clones it into a new auditable `v+1` record.
 
@@ -180,14 +185,16 @@ Chitragupt is the persistent conversational operating layer embedded across Disc
 - **Unified Multi-LLM Brain** ([chitragupt_brain.py](backend/app/services/chitragupt_brain.py)): Routes open-ended & outside-world queries across **Gemini → Groq → Ollama** failover, optionally grounded with live **SerpApi Google Search**, returning `brain_provider` on responses.
 - **Semantic Memory & Habit Profiling** ([chitragupt_memory.py](backend/app/services/chitragupt_memory.py)): Persists preferences, dislikes, budget habits, past trips/PNRs, emotion trends, and `top_intents` (`record_intent_signal` + `compute_user_habit_profile`), injected into both voice and text prompts.
 - **Multilingual & Code-Switching**: Supports English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, Bengali, Odia, Urdu (RTL), Bhojpuri, and Konkani, plus mixed-language commands (e.g., *"Pune se Hyderabad ka trip plan karo"*).
-- **Connected 5-Page Sync**: Live UI actions (`select_discover_cities`, `update_plan_draft`, `trigger_auto_fill_places`, `download_plan`, `highlight_day`, `highlight_place`, `set_ola_ride`, `open_ola_url`, `bind_trip`, `navigate`, `invalidate_queries`) update screens instantly with zero manual refreshes.
+- **Live Screen Awareness & Verified UI Control** ([chitragupt_screen_tools.py](backend/app/services/chitragupt_screen_tools.py), [screenState.ts](frontend/src/features/chitragupt/screenState.ts)): Sends PII-redacted `LiveScreenState` (metadata only — zero screenshots, zero credentials), binds `activeTripId` strictly to `/trips/:tripId` (never stale `localStorage` on `/` or `/plan`), resolves all 50 cities + aliases via `resolveFrontendCity()`, and waits 2 `requestAnimationFrame`s before returning a `{ ui_verified, ui_mismatch, screen_after }` ACK to Gemini Live 1.
+- **Connected 5-Page Sync**: Live UI actions (`select_discover_cities`, `update_plan_draft`, `set_planning_mode`, `set_multi_city_stops`, `set_language`, `select_ui_option`, `patch_screen_form`, `trigger_ui_control`, `trigger_auto_fill_places`, `download_plan`, `highlight_day`, `highlight_place`, `set_ola_ride`, `open_ola_url`, `bind_trip`, `navigate`, `invalidate_queries`) update screens instantly with zero manual refreshes.
 
 <details>
-<summary><strong>View All 54 Authoritative Chitragupt Tools (click to expand)</strong></summary>
+<summary><strong>View All 61 Authoritative Chitragupt Tools (click to expand)</strong></summary>
 
 | Category | Tools |
 | :--- | :--- |
 | **Discovery & Routes (13)** | `search_destinations`, `search_attractions`, `search_restaurants`, `search_hotels`, `search_flights`, `search_trains`, `search_buses`, `search_cabs`, `calculate_routes`, `compare_transport_options`, `compare_hotels`, `get_route_insights`, `search_world_knowledge` |
+| **Live Screen Awareness & Universal UI Control (7)** | `get_screen_state`, `set_planning_mode`, `set_multi_city_stops`, `set_ui_language`, `select_catalog_option`, `patch_screen_field`, `trigger_ui_control` |
 | **Plan & Launch Checkpoints / MCP (6)** | `select_discover_cities`, `update_plan_draft`, `auto_fill_places`, `jump_to_checkpoint`, `download_plan`, `launch_plan_and_orchestrate` |
 | **Explore One City & Classic Trip (5)** | `create_trip`, `create_within_city_trip`, `generate_city_itinerary`, `get_trip_status`, `get_active_trip` |
 | **Multi-City Journeys (5)** | `create_multi_destination_trip`, `add_destination_to_trip`, `remove_destination_from_trip`, `reorder_trip_destinations`, `update_destination_duration` |
@@ -263,7 +270,7 @@ Managed centrally in [destinations.py](backend/app/data/destinations.py) (`valid
 
 </details>
 
-> **Provenance Honesty:** Live attractions, hotels, restaurants, and routes are queried via configured `.env` APIs whenever available. Fallback landmarks carry explicit `source="curated_city_catalog"` provenance and distance estimates carry `source="haversine_estimate"` / `is_live_quote: false`.
+> **Provenance Honesty:** Live attractions, hotels, restaurants, and routes are queried via configured `.env` APIs whenever available. Fallback landmarks carry explicit `source="curated_city_catalog"` provenance and distance estimates carry `source="haversine_city_estimate"` / `source="haversine_estimate"` with `is_live_quote: false`. `GET /api/v1/destinations/parity` reports honest per-destination, per-capability `coverage_matrix` (`attractions`, `hotels`, `routing`, `transport`).
 
 ---
 
@@ -271,10 +278,12 @@ Managed centrally in [destinations.py](backend/app/data/destinations.py) (`valid
 
 | Database | Purpose | Key Tables |
 | :--- | :--- | :--- |
-| **`travel_genie`** (Alembic `0001–0015`) | Authoritative application, LangGraph checkpoints, multi-destination journeys, active-trip progress, replanning diffs, Chitragupt sessions/memory, bookings & audit trail | `trips`, `workflow_runs`, `workflow_registry`, `itinerary_versions`, `planned_visits`, `trip_destinations`, `trip_progress`, `activity_progress`, `replanning_requests`, `replanning_changes`, `conversations`, `pending_modifications`, `booking_proposals`, `booking_authorizations`, `booking_records`, `payment_attempts`, `refund_records`, `chitragupt_sessions`, `chitragupt_tool_audit_logs`, `chitragupt_user_memories`, `chitragupt_behavior_events` |
+| **`travel_genie`** (Alembic `0001–0016`) | Authoritative application, LangGraph checkpoints, multi-destination journeys, active-trip progress, replanning diffs, Chitragupt sessions/memory, bookings, outbox leases & audit trail | `trips`, `workflow_runs`, `workflow_registry`, `itinerary_versions`, `planned_visits`, `trip_destinations`, `trip_progress`, `activity_progress`, `replanning_requests`, `replanning_changes`, `conversations`, `pending_modifications`, `booking_proposals`, `booking_authorizations`, `booking_records`, `payment_attempts`, `refund_records`, `chitragupt_sessions`, `chitragupt_tool_audit_logs`, `chitragupt_user_memories`, `chitragupt_behavior_events` |
 | **`travel_genie_catalog`** (`pgvector 0.5.1`) | Travel mode catalog, hotels, food & cafés, passenger booking forms, and issued sandbox tickets/vouchers | `catalog_travel_modes`, `catalog_hotels`, `catalog_food_cafes`, `booking_passenger_forms`, `booking_tickets` |
 
-**Alembic Migrations (`backend/alembic/versions/`):** `0001` initial schema · `0002` execution idempotency · `0003` operational indexes · `0004` model uniqueness · `0005` trip access token · `0006` workflow registry reconciliation · `0007` conversation state · `0008` pending modifications · `0009` hospitality candidates · `0010` transport candidates · `0011` booking transaction foundation · `0012` Chitragupt sessions · `0013` Chitragupt memory · `0014` Chitragupt plan draft · **`0015` trip modes, nullable origin, multi-destination, progress & live replanning** (zero-loss upgrade).
+**Alembic Migrations (`backend/alembic/versions/`):** `0001` initial schema · `0002` execution idempotency · `0003` operational indexes · `0004` model uniqueness · `0005` trip access token · `0006` workflow registry reconciliation · `0007` conversation state · `0008` pending modifications · `0009` hospitality candidates · `0010` transport candidates · `0011` booking transaction foundation · `0012` Chitragupt sessions · `0013` Chitragupt memory · `0014` Chitragupt plan draft · `0015` trip modes, nullable origin, multi-destination, progress & live replanning · **`0016` production hardening (P0/P1): `owner_profile_id` tenant isolation, outbox `lease_owner`/`lease_expires_at`, and stable `visit_id`** (zero-loss upgrade).
+
+**Crash-Consistent Outbox Execution** ([booking_outbox.py](backend/app/services/booking_outbox.py)): `run_outbox_worker_cycle()` implements a 2-transaction claim/lease protocol — **TX A** claims row and commits lease (`lease_owner`, `lease_expires_at`) → external adapter runs **outside** any DB transaction → **TX B** finalizes outcome and commits — with automatic expired-lease recovery.
 
 ---
 
@@ -285,12 +294,12 @@ Interactive OpenAPI documentation is served at `http://127.0.0.1:8000/docs`.
 | Domain | Endpoints |
 | :--- | :--- |
 | **Health & Readiness** | `GET /health` · `GET /ready` |
-| **50 Destinations & Parity** | `GET /api/v1/destinations` · `GET /api/v1/destinations/parity` · `GET /api/v1/destinations/{dest_id}` |
-| **Three Planning Modes** | `POST /api/trips` (City-to-City async workflow) · `POST /api/v1/trips/within-city` · `POST /api/v1/trips/multi-destination` · `PUT /api/v1/trips/{trip_id}/destinations` |
+| **50 Destinations & Parity** | `GET /api/v1/destinations` · `GET /api/v1/destinations/parity` *(per-destination `coverage_matrix` & aggregate `coverage_counts`)* · `GET /api/v1/destinations/{dest_id}` |
+| **Three Planning Modes** | `POST /api/trips` (City-to-City async workflow) · `POST /api/v1/trips/within-city` · `POST /api/v1/trips/multi-destination` · `PUT /api/v1/trips/{trip_id}/destinations` *(`202 awaiting_approval` on active/booked trips)* |
 | **Trip Workspace & Review** | `GET /api/trips/{trip_id}` · `/workflow` · `/itinerary` · `POST /api/trips/{trip_id}/decisions` · `/conversations/messages` · `/transport/search` · `/hotels/discover` · `/restaurants/discover` |
-| **Progress & Live Replanning** | `GET / PATCH /api/v1/trips/{trip_id}/progress` · `PATCH /api/v1/trips/{trip_id}/activities/{place_id}/progress` · `POST /api/v1/trips/{trip_id}/replan/preview` · `/{request_id}/approve` · `/{request_id}/reject` · `GET /api/v1/trips/{trip_id}/versions/diff` · `POST /api/v1/trips/{trip_id}/versions/{version}/restore` |
+| **Progress & Live Replanning** | `GET / PATCH /api/v1/trips/{trip_id}/progress` · `PATCH /api/v1/trips/{trip_id}/activities/{place_id}/progress` · `POST /api/v1/trips/{trip_id}/replan/preview` · `/{request_id}/approve` *(`409` on stale `base_version`)* · `/{request_id}/reject` · `GET /api/v1/trips/{trip_id}/versions/diff` · `POST /api/v1/trips/{trip_id}/versions/{version}/restore` |
 | **Catalog, Airlines & GPS** | `GET /api/v1/catalog/travel-modes` · `/hotels` · `/food` · `/food/nearby` · `POST /api/v1/catalog/hotels/nearby` · `GET /api/v1/flights/official` · `GET / POST /api/v1/trips/{trip_id}/booking-status`, `/booking-form`, `/razorpay/create-order`, `/razorpay/complete-payment` |
-| **GENIE — CHITRAGUPT** | `POST /api/chitragupt/sessions` · `/sessions/{id}/thinking-level` · `/sessions/{id}/close` · `/tools/execute` · `/confirm` · `/command` · **`/command/stream` (SSE)** · `GET /api/chitragupt/brain/status` · `GET /api/chitragupt/mcp/planner-tools` · `GET / POST / DELETE /api/chitragupt/memory` |
+| **GENIE — CHITRAGUPT** | `POST /api/chitragupt/sessions` · `/sessions/{id}/thinking-level` · `/sessions/{id}/close` · `/tools/execute` · `/confirm` · `/command` · **`/command/stream` (SSE)** · `GET /api/chitragupt/brain/status` *(`tools_count: 61`, caller-scoped `learned_habits`)* · `GET /api/chitragupt/mcp/planner-tools` · `GET / POST / DELETE /api/chitragupt/memory` *(`401` without session or trip token)* |
 | **Real-Time SSE Streams** | `GET /api/trips/{trip_id}/events` (`trip_planning_started`, `progress_updated`, `replanning_started`, `approval_required`, `booking_conflict_detected`, `replanning_completed`, `itinerary_version_updated`) · `POST /api/chitragupt/command/stream` |
 | **Bookings & Test Suppliers** | `POST /api/trips/{trip_id}/hotelbeds/quote` · `/{proposal_id}/confirm` · `GET /vouchers` · Razorpay webhook/reconcile endpoints |
 
@@ -300,11 +309,13 @@ Interactive OpenAPI documentation is served at `http://127.0.0.1:8000/docs`.
 
 Workspace engineering invariants are persisted in [.agents/rules/travel_genie_invariants.md](.agents/rules/travel_genie_invariants.md):
 
-1. **Zero Secret Exposure**: `GEMINI_API_KEY`, `GROQ_API_KEY`, `RAZORPAY_KEY_SECRET`, and supplier secrets stay strictly server-side. Browser voice uses short-lived ephemeral tokens minted via `client.interactions.auth_tokens.create`.
-2. **Guest Ownership Boundary**: Per-trip `X-Trip-Access-Token` headers are returned once on creation and stored only as SHA-256 hashes.
-3. **Single-Use HITL Tokens**: `approve_itinerary`, `authorize_booking`, `initiate_payment`, and `prepare_ola_ride` issue HMAC-signed single-use tokens (`403` on forged token, `409` on replay). Emotion/urgency signals **never** authorize actions.
-4. **Checkpoints & Replanning Discipline**: Interactive Plan & Launch pauses one checkpoint at a time; replanning never rewrites completed days, never auto-cancels confirmed bookings, and never creates duplicate trips.
-5. **Ultra-Transparent Glass UI & Plain Language**: All cards and Chitragupt panels maintain `.tg-glass-card` opacity parity (`rgba(255,255,255,0.28)` with crisp `#020617` ink) and keep technical terms out of user-facing labels.
+1. **Zero Secret Exposure & Frontend `VITE_*` Hygiene**: `GEMINI_API_KEY`, `GROQ_API_KEY`, `RAZORPAY_KEY_SECRET`, `GOOGLE_MAPS_API_KEY`, and supplier secrets stay strictly server-side. Never copy backend keys into `frontend/.env.local` — Vite inlines all `VITE_*` variables into public browser JS (`frontend/dist/assets/*.js`). Leaving `VITE_GOOGLE_MAPS_BROWSER_API_KEY` empty activates the zero-key built-in SVG route map in [ItineraryMap.tsx](frontend/src/features/itinerary/components/ItineraryMap.tsx). Browser voice uses short-lived ephemeral tokens minted via `client.interactions.auth_tokens.create`.
+2. **Per-Principal Tenant Isolation (`owner_profile_id`)**: Every Chitragupt memory, behavior event, past trip, and catalog ticket query is scoped to an authenticated principal or session-bound `guest:<session_id>` owner — never a shared `"default"` profile. Unauthenticated `GET /api/chitragupt/memory` returns `401`; unauthenticated `GET /api/chitragupt/brain/status` returns `learned_habits: {}`.
+3. **Guest Ownership Boundary**: Per-trip `X-Trip-Access-Token` headers are returned once on creation and stored only as SHA-256 hashes.
+4. **Atomic Single-Use HITL Tokens**: `approve_itinerary`, `authorize_booking`, `initiate_payment`, and `prepare_ola_ride` issue HMAC-signed single-use tokens (`403` on forged token, `409` on replay). Tokens are burned atomically in TX A *before* handler execution (`confirmation_status="consumed"`, `confirmation_token_hash=None`), staying permanently dead even on handler failure (`consumed_failed`). Emotion/urgency signals **never** authorize actions.
+5. **Recursive PII Audit Redaction**: `_sanitize_args()` recurses across `dict`, `list`, and `tuple`, redacting nested passenger, identity, payment, and auth fields (`full_name`, `id_number`, `passport`, `aadhaar`, `pan`, `phone`, `email`, `dob`, `address`, `cvv`, `token`, `secret`, `otp`, `razorpay_signature`) before persisting tool audit logs.
+6. **Checkpoints & Replanning Discipline**: Interactive Plan & Launch pauses one checkpoint at a time; replanning never rewrites completed days, never auto-cancels confirmed bookings, enforces `409` on stale `base_version`, and never creates duplicate trips.
+7. **Ultra-Transparent Glass UI & Plain Language**: All cards and Chitragupt panels maintain `.tg-glass-card` opacity parity (`rgba(255,255,255,0.28)` with crisp `#020617` ink) and keep technical terms out of user-facing labels.
 
 ---
 
@@ -327,35 +338,38 @@ Workspace engineering invariants are persisted in [.agents/rules/travel_genie_in
 
 ```text
 Travel-Genie/
+├── .github/workflows/ci.yml             # CI: backend (8 suites + migrations), frontend build, hygiene/secret scan
 ├── .agents/rules/
 │   └── travel_genie_invariants.md     # Workspace safety, glass UI & 50-city invariants
 ├── backend/
-│   ├── alembic/versions/              # Reversible migrations 0001 -> 0015
+│   ├── alembic/versions/              # Reversible migrations 0001 -> 0016
 │   ├── app/
 │   │   ├── agents/                    # Discovery, AutoGen specialists & LangChain-Core tools
 │   │   ├── api/                       # Core, platform (v1), catalog & Chitragupt routers
 │   │   ├── core/                      # Config, logging, observability, Windows loop
 │   │   ├── data/destinations.py       # Single canonical 50-destination registry
-│   │   ├── db/                        # Engines, catalog_db (pgvector), models (0001-0015)
+│   │   ├── db/                        # Engines, catalog_db (pgvector), models (0001-0016)
 │   │   ├── llm/                       # Mock, Gemini, Groq & Ollama unified adapters
 │   │   ├── providers/                 # Razorpay test-mode provider client
 │   │   ├── schemas/                   # Pydantic v2 contracts (incl. planning.py & chitragupt.py)
-│   │   ├── services/                  # trip_modes, trip_replanning, trip_events, optimization,
-│   │   │                              # chitragupt_{brain,command,live,memory,tools,platform_tools,emotion},
+│   │   ├── services/                  # trip_modes, trip_replanning, trip_events, optimization, booking_outbox,
+│   │   │                              # chitragupt_{brain,command,live,memory,tools,screen_tools,platform_tools,emotion},
 │   │   │                              # thinking_level_selector, booking/payment/reconciliation
 │   │   ├── tools/                     # MCP servers (discovery + planner), Google/ORS/SerpApi/Hotelbeds
 │   │   └── workflows/                 # LangGraph trip & conversation orchestration
 │   ├── framework_pocs/                # Isolated MAF / CrewAI / AutoGen POCs
 │   ├── framework_evaluation/          # Guarded cross-framework LLM evaluation harness
-│   ├── tests/                         # 39 pytest modules (PostgreSQL-backed)
+│   ├── tests/                         # 41 pytest modules (PostgreSQL-backed)
 │   ├── Procfile · railway.toml        # Railway deployment config
 │   └── run_dev.py
 ├── frontend/
+│   ├── public/cities/                 # 50 destination image directories (WebP)
+│   ├── src/assets/cities/             # 50 bundled local WebP hero images
 │   ├── src/api/                       # Typed clients (client.ts, trips.ts, platform.ts)
 │   ├── src/features/
 │   │   ├── approvals/                 # 3-stage checkout, forms, Razorpay test & tickets
 │   │   ├── assistant/                 # Unified conversation history view
-│   │   ├── chitragupt/                # Provider, WebRTC client, ultra-glass Dock & Waveform
+│   │   ├── chitragupt/                # Provider, WebRTC client, screenState.ts, ultra-glass Dock & Waveform
 │   │   ├── destinations/              # 3D CityVfxStage, landmark scenes, city metadata
 │   │   ├── itinerary/                 # DailyItineraryPanel, ActiveTripReplanPanel, MobilityAndBookingDock, Map
 │   │   └── trips/                     # PlanningModesPanel (3 modes) & 6-step TripWizard
@@ -385,7 +399,7 @@ Configure private values in the Git-ignored root `.env` (see `.env.example` as t
 | **Payments & Suppliers** | `RAZORPAY_MODE` (`test`), `RAZORPAY_ALLOW_LIVE_MODE` (`false`), `RAZORPAY_API_KEY` / `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `HOTELBEDS_HOTEL_API_KEY`, `HOTELBEDS_HOTEL_API_SECRET` |
 | **Eval Harness Only** | `GROQ_FREE_TIER_CONFIRMED`, `GEMINI_FREE_TIER_CONFIRMED` *(used by `backend/framework_evaluation/`, not core `Settings`)* |
 | **Limits, Security & Observability** | `MAX_MULTI_DESTINATIONS` (default `10`), `MAX_TRIP_DURATION_DAYS`, `MAX_TRAVELLERS`, `CORS_ALLOWED_ORIGINS`, `CHITRAGUPT_GUEST_SESSION_SECRET`, `LANGSMITH_TRACING`, `LANGSMITH_API_KEY` |
-| **Frontend (`frontend/.env.local`)** | `VITE_API_BASE_URL` (optional; Vite proxies `/api` in dev), `VITE_GOOGLE_MAPS_BROWSER_API_KEY` (optional) |
+| **Frontend (`frontend/.env.local`)** | `VITE_API_BASE_URL` (optional; Vite proxies `/api` in dev), `VITE_GOOGLE_MAPS_BROWSER_API_KEY` *(optional — leave empty to use the built-in SVG route map; **never** reuse backend `GOOGLE_MAPS_API_KEY`; use a separate HTTP-referrer-restricted Maps JavaScript API key only)* |
 
 ---
 
@@ -408,7 +422,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # One-time PostgreSQL database creation (adjust credentials as needed)
 createdb -U postgres travel_genie
 
-# Apply Alembic migrations (0001 -> 0015) and start FastAPI (Windows SelectorEventLoop)
+# Apply Alembic migrations (0001 -> 0016) and start FastAPI (Windows SelectorEventLoop)
 Set-Location D:\Travel-Genie\backend
 & .\.venv\Scripts\python.exe -m alembic upgrade head
 & .\.venv\Scripts\python.exe run_dev.py
@@ -435,29 +449,38 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api`, `/health`, and `/ready` to po
 ### Commands
 
 ```powershell
-# Targeted Platform Upgrade & CHITRAGUPT suites
+# Targeted Platform Upgrade, Screen Awareness, P0/P1 Hardening & CHITRAGUPT suites
 Set-Location D:\Travel-Genie\backend
-& .\.venv\Scripts\python.exe -m pytest tests/test_platform_upgrade.py tests/test_connected_os_and_brain.py tests/test_voice_checkpoints.py tests/test_thinking_level_selector.py -vv --tb=short
+& .\.venv\Scripts\python.exe -m pytest tests/test_production_hardening_p0_p1.py tests/test_chitragupt_screen_control.py tests/test_platform_upgrade.py tests/test_connected_os_and_brain.py tests/test_voice_checkpoints.py tests/test_thinking_level_selector.py tests/test_chitragupt.py tests/test_razorpay_payments.py -vv --tb=short
 
 # Full backend suite (uses separate travel_genie_test DB)
 & .\.venv\Scripts\python.exe -m pytest tests -q
 
 # Frontend typecheck & production build
 Set-Location D:\Travel-Genie\frontend
-npx tsc --noEmit; if ($LASTEXITCODE -eq 0) { npm run build }
+npm run typecheck; if ($LASTEXITCODE -eq 0) { npm run build }
 ```
+
+**GitHub Actions CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): Runs 3 jobs on `main`, `chore/**`, and pull requests — **Backend Tests & Migrations** (PostgreSQL 16 service, `alembic upgrade head`, production fail-fast secret validation, 8 offline pytest suites including `test_chitragupt_screen_control.py` and `test_production_hardening_p0_p1.py`), **Frontend Typecheck & Production Build**, and **Repository Hygiene, Links & Secret Scan**.
 
 ### Latest Verified Results
 
 | Check | Result | Notes |
 | :--- | :---: | :--- |
-| `test_platform_upgrade.py` | **5/5 PASSED** | 50-dest parity, Within-City zero legs, Multi-City `N-1 → N` edit/reorder, Live Replan + `(day, name)` completed-stop preservation + diff/restore, LangChain-Core & Chitragupt tools. |
-| `test_connected_os_and_brain.py` | **6/6 PASSED** | Secret-free brain status, Gemini→Groq→Ollama failover, Ola HITL (`403`/`200`/`409` replay), route insights, day focus, world knowledge, habit learning. |
+| `test_production_hardening_p0_p1.py` | **11/11 PASSED** | All 11 P0 & P1 fixes: two-user isolation, destination-aware replanning, `202` approval gate, `409` stale version, `visit_id` diffing, recursive PII redaction, atomic HITL token burn, 2-TX outbox leases, budget ledger, route provenance + `optimize_for`, per-destination `coverage_matrix`. |
+| `test_booking_foundation.py` | **5/5 PASSED** | Booking proposals, authorization records, idempotency, state transitions. |
+| `test_chitragupt_screen_control.py` | **6/6 PASSED** | PII-redacted `LiveScreenState`, all 7 universal screen-control tools, `ui_verified` ACK contract, HITL blocklist. |
+| `test_optimization.py` | **21/21 PASSED** | OR-Tools CP-SAT scheduling, feasibility & `optimize_for` objective modes. |
+| `test_api.py` | **19/19 PASSED** | Core FastAPI REST contracts, validation & error envelopes. |
+| `test_platform_upgrade.py` | **5/5 PASSED** | 50-dest parity, Within-City zero legs, Multi-City `N-1 → N` edit/reorder, Live Replan + diff/restore, LangChain-Core & Chitragupt tools. |
+| `test_chitragupt.py` | **7/7 PASSED** | Guest session, HITL gate, emotion analyzer, token-scoped memory CRUD & cosine recall, multi-step commands, autonomous Shimla→Amritsar & Jaipur→Udaipur SSE. |
+| `test_connected_os_and_brain.py` | **6/6 PASSED** | Secret-free brain status, Gemini→Groq→Ollama failover, Ola HITL (`403`/`200`/`409` replay), route insights, day focus, world knowledge, caller-scoped habit learning. |
 | `test_voice_checkpoints.py` | **4/4 PASSED** | MCP manifest, interactive Pune→Hyderabad checkpoints, Hinglish + emotion cues, 50-city expansion compatibility. |
 | `test_thinking_level_selector.py` | **14/14 PASSED** | `minimal` / `low` / `medium` / `high` classification, session reuse, context preservation, HITL enforcement. |
-| Frontend `tsc --noEmit && npm run build` | **0 Errors** | Clean production bundle (`vite build`). |
-| Live `.env` Probes | **Verified** | `GET /api/v1/destinations` (`50`), `GET /api/v1/destinations/parity` (`valid: true`), `gemini-live-1` (`54` tools, `live_supported: true`), **Live ORS** (`9279 m`, `515.4 s`). |
-| Live Chrome E2E | **PASS** | 3-mode switcher, Multi-City stop builder (`Pune → Goa → Kochi → Hyderabad`), Explore One City (`Explore Pune`, 3 full days), `Done`, `Update Remaining Days` → `Preview Changes` → `Apply Changes` → live `Plan 2`, Ola HITL gate, `Show Day 2`, Route Insights & World Knowledge. |
+| Alembic `0016` Migration | **VERIFIED** | Round-trip `0015 → 0016 → 0015 → 0016` on `travel_genie_test`; dev DB upgraded to `0016 (head)`. |
+| Frontend `typecheck && build` | **0 Errors** | `2,148` modules (`20.73s`); verified **`dist_AIza_count: 0`** and **`dist_contains_backend_key: False`**. |
+| Live `:8000` Checks | **Verified** | Unauth `/api/chitragupt/memory` → **`401`**, unauth `/brain/status` → `learned_habits: {}`, `tools_count: 61`, `/api/v1/destinations/parity` → `50` destinations (`attractions_live: 30 / curated: 20`, `hotels_catalog: 50`, `routing_live: 41 / estimated: 9`, `transport_catalog: 35 / estimated: 15`). |
+| Live Chrome E2E | **PASS** | `http://127.0.0.1:5173/` → **0 console errors, 0 React errors, 0 warnings, 70/70 requests OK**; Chitragupt dock expanded and replied cleanly via `POST /api/chitragupt/command/stream` (`200`, `engine: "gemini_agentic"`). |
 
 ---
 
@@ -471,10 +494,10 @@ npx tsc --noEmit; if ($LASTEXITCODE -eq 0) { npm run build }
 ## Known Limitations & Documentation Index
 
 ### Current Limitations
-- **Google Maps Billing**: The active Maps API key requires billing enabled in Google Cloud Console; without it, map tiles display `BillingNotEnabledMapError` and Google Geocoding returns `address_not_found` (gracefully handled without crashing).
+- **Google Maps Billing & Browser Key**: Leaving `VITE_GOOGLE_MAPS_BROWSER_API_KEY` empty automatically renders the built-in interactive SVG route map with zero exposed browser keys or billing popups. Enabling live browser Google Maps tiles requires billing enabled and a **separate** HTTP-referrer-restricted Maps JavaScript API key (never reuse backend `GOOGLE_MAPS_API_KEY`).
 - **Local PostGIS**: Local PostgreSQL runs `plpgsql` only (no PostGIS extension installed). Geographic boundaries and proximity use canonical WGS84 coordinates, Haversine estimates, and live **ORS** routing.
 - **External Discovery Rate Limits**: `hotels/discover` and `restaurants/discover` occasionally return HTTP `502 provider_rate_limited`; the curated catalog endpoints (`/api/v1/catalog/*`) continue serving `200 OK`.
-- **Destination Visuals**: Bundled local hero photos (`frontend/src/assets/cities/`) exist for the original 20 cities; the 30 newly added destinations use curated high-resolution theme imagery and metadata.
+- **Destination Visuals**: All **50 / 50** canonical destinations now have bundled local WebP hero photos (`frontend/src/assets/cities/*/hero.webp`) and image directories (`frontend/public/cities/*/`).
 - **Non-Production Booking**: Razorpay runs in **test mode** and supplier integrations are not live commercial bookings.
 
 ### Further Documentation
