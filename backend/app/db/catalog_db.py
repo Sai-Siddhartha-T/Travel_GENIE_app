@@ -257,7 +257,7 @@ def _seed_hotels_and_food(cur: psycopg.Cursor[Any]) -> None:
             if cid.lower() in existing_food_cities:
                 continue
             cname = city["name"]
-            spots = CITY_FOOD_CURATED.get(cid, [])
+            spots = CITY_FOOD_CURATED.get(cid) or CITY_FOOD_CURATED.get(cname.lower()) or []
             for f_idx, (name, cat, dish, cost, rating, reviews, hood, price_tier) in enumerate(spots):
                 fid = f"food-{cid}-{f_idx + 1}"
                 img = FOOD_IMAGES[(city_idx + f_idx) % len(FOOD_IMAGES)]

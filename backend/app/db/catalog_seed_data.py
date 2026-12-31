@@ -221,7 +221,7 @@ CITY_FOOD_CURATED: dict[str, list[tuple[str, str, str, int, float, int, str, str
         ("Gatty's Cafe", "Live Music Bistro", "Sizzlers & Himalayan Platter", 1450, 4.5, 2100, "Dr. Zakir Hussain Rd", "fine_dining"),
         ("The Elgin Dining Room", "Heritage Fine Dining", "Colonial Roast & Tea-Infused Menu", 2500, 4.8, 1290, "HD Lama Road", "fine_dining"),
     ],
-    "mysuru": [
+    "mysore": [
         ("Mylari Hotel", "Iconic Dosa", "Benne Masala Dosa & Filter Coffee", 240, 4.8, 13400, "Nazarbad", "budget"),
         ("Vinayaka Mylari", "Heritage Tiffin", "Butter Dosa & Chutney", 250, 4.7, 9800, "Nazarbad", "budget"),
         ("Sapa Sourdough & Pastry", "Artisan Bakery", "Cardamom Bun & Espresso", 700, 4.7, 2900, "Vijayanagar", "casual"),
