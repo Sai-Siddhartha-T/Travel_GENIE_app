@@ -34,7 +34,7 @@
     "file": "src/assets/cities/delhi/hero.jpg",
     "size_bytes": 559874,
     "license": "CC BY-SA 4.0",
-    "artist": "Jakub Ha\u0142un",
+    "artist": "Jakub Hałun",
     "source_url": "https://commons.wikimedia.org/wiki/File:20191203_Czerwony_Fort_w_Delhi_0528_6405_DxO.jpg",
     "asset_type": "photographic_parallax_fallback",
     "verified": true
@@ -44,7 +44,7 @@
     "file": "src/assets/cities/jaipur/hero.jpg",
     "size_bytes": 558848,
     "license": "CC BY-SA 4.0",
-    "artist": "Jakub Ha\u0142un",
+    "artist": "Jakub Hałun",
     "source_url": "https://commons.wikimedia.org/wiki/File:20191218,_Hawa_Mahal_(The_Palace_of_Winds)_in_Jaipur,_1128_9119.jpg",
     "asset_type": "photographic_parallax_fallback",
     "verified": true
@@ -84,7 +84,7 @@
     "file": "src/assets/cities/udaipur/hero.jpg",
     "size_bytes": 320343,
     "license": "CC BY-SA 4.0",
-    "artist": "Jakub Ha\u0142un",
+    "artist": "Jakub Hałun",
     "source_url": "https://commons.wikimedia.org/wiki/File:20191207_City_Palace,_Mohan_Temple_and_Lake_Pichola,_Udaipur,_1523_7262.jpg",
     "asset_type": "photographic_parallax_fallback",
     "verified": true
@@ -197,6 +197,306 @@
     "artist": "ShashankSharma2511",
     "source_url": "https://commons.wikimedia.org/wiki/File:Ridge,_Shimla.JPG",
     "asset_type": "photographic_parallax_fallback",
+    "verified": true
+  },
+  {
+    "city": "jodhpur",
+    "file": "src/assets/cities/jodhpur/hero.webp",
+    "size_bytes": 245702,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Jodhpur",
+    "source_url": "https://en.wikipedia.org/wiki/Jodhpur",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "jaisalmer",
+    "file": "src/assets/cities/jaisalmer/hero.webp",
+    "size_bytes": 146444,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Jaisalmer",
+    "source_url": "https://en.wikipedia.org/wiki/Jaisalmer",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "rishikesh",
+    "file": "src/assets/cities/rishikesh/hero.webp",
+    "size_bytes": 401642,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Rishikesh",
+    "source_url": "https://en.wikipedia.org/wiki/Rishikesh",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "dehradun",
+    "file": "src/assets/cities/dehradun/hero.webp",
+    "size_bytes": 67150,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Dehradun",
+    "source_url": "https://en.wikipedia.org/wiki/Dehradun",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "dharamshala",
+    "file": "src/assets/cities/dharamshala/hero.webp",
+    "size_bytes": 169940,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Dharamshala",
+    "source_url": "https://en.wikipedia.org/wiki/Dharamshala",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "leh",
+    "file": "src/assets/cities/leh/hero.webp",
+    "size_bytes": 274102,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Leh",
+    "source_url": "https://en.wikipedia.org/wiki/Leh",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "lucknow",
+    "file": "src/assets/cities/lucknow/hero.webp",
+    "size_bytes": 172984,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Lucknow",
+    "source_url": "https://en.wikipedia.org/wiki/Lucknow",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "ayodhya",
+    "file": "src/assets/cities/ayodhya/hero.webp",
+    "size_bytes": 256448,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Ayodhya",
+    "source_url": "https://en.wikipedia.org/wiki/Ayodhya",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "prayagraj",
+    "file": "src/assets/cities/prayagraj/hero.webp",
+    "size_bytes": 307628,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Prayagraj district",
+    "source_url": "https://en.wikipedia.org/wiki/Prayagraj_district",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "indore",
+    "file": "src/assets/cities/indore/hero.webp",
+    "size_bytes": 388098,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Indore",
+    "source_url": "https://en.wikipedia.org/wiki/Indore",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "bhopal",
+    "file": "src/assets/cities/bhopal/hero.webp",
+    "size_bytes": 268762,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Bhopal",
+    "source_url": "https://en.wikipedia.org/wiki/Bhopal",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "nagpur",
+    "file": "src/assets/cities/nagpur/hero.webp",
+    "size_bytes": 183916,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Deekshabhoomi",
+    "source_url": "https://en.wikipedia.org/wiki/Deekshabhoomi",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "nashik",
+    "file": "src/assets/cities/nashik/hero.webp",
+    "size_bytes": 192868,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Nashik",
+    "source_url": "https://en.wikipedia.org/wiki/Nashik",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "chhatrapati-sambhajinagar",
+    "file": "src/assets/cities/chhatrapati-sambhajinagar/hero.webp",
+    "size_bytes": 387220,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Aurangabad district, Maharashtra",
+    "source_url": "https://en.wikipedia.org/wiki/Aurangabad_district,_Maharashtra",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "surat",
+    "file": "src/assets/cities/surat/hero.webp",
+    "size_bytes": 310096,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Surat",
+    "source_url": "https://en.wikipedia.org/wiki/Surat",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "vadodara",
+    "file": "src/assets/cities/vadodara/hero.webp",
+    "size_bytes": 164292,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Vadodara",
+    "source_url": "https://en.wikipedia.org/wiki/Vadodara",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "munnar",
+    "file": "src/assets/cities/munnar/hero.webp",
+    "size_bytes": 317702,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Munnar",
+    "source_url": "https://en.wikipedia.org/wiki/Munnar",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "alappuzha",
+    "file": "src/assets/cities/alappuzha/hero.webp",
+    "size_bytes": 281484,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Alappuzha",
+    "source_url": "https://en.wikipedia.org/wiki/Alappuzha",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "thiruvananthapuram",
+    "file": "src/assets/cities/thiruvananthapuram/hero.webp",
+    "size_bytes": 201250,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Thiruvananthapuram",
+    "source_url": "https://en.wikipedia.org/wiki/Thiruvananthapuram",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "kozhikode",
+    "file": "src/assets/cities/kozhikode/hero.webp",
+    "size_bytes": 292678,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Kozhikode",
+    "source_url": "https://en.wikipedia.org/wiki/Kozhikode",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "madurai",
+    "file": "src/assets/cities/madurai/hero.webp",
+    "size_bytes": 215586,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Madurai",
+    "source_url": "https://en.wikipedia.org/wiki/Madurai",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "rameswaram",
+    "file": "src/assets/cities/rameswaram/hero.webp",
+    "size_bytes": 157246,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Rameswaram",
+    "source_url": "https://en.wikipedia.org/wiki/Rameswaram",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "ooty",
+    "file": "src/assets/cities/ooty/hero.webp",
+    "size_bytes": 140020,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Ooty",
+    "source_url": "https://en.wikipedia.org/wiki/Ooty",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "kodaikanal",
+    "file": "src/assets/cities/kodaikanal/hero.webp",
+    "size_bytes": 229226,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Kodaikanal",
+    "source_url": "https://en.wikipedia.org/wiki/Kodaikanal",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "coimbatore",
+    "file": "src/assets/cities/coimbatore/hero.webp",
+    "size_bytes": 59478,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Coimbatore",
+    "source_url": "https://en.wikipedia.org/wiki/Coimbatore",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "visakhapatnam",
+    "file": "src/assets/cities/visakhapatnam/hero.webp",
+    "size_bytes": 152914,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Visakhapatnam",
+    "source_url": "https://en.wikipedia.org/wiki/Visakhapatnam",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "bhubaneswar",
+    "file": "src/assets/cities/bhubaneswar/hero.webp",
+    "size_bytes": 76678,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Bhubaneswar",
+    "source_url": "https://en.wikipedia.org/wiki/Bhubaneswar",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "puri",
+    "file": "src/assets/cities/puri/hero.webp",
+    "size_bytes": 244330,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Puri (city)",
+    "source_url": "https://en.wikipedia.org/wiki/Puri_(city)",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "darjeeling",
+    "file": "src/assets/cities/darjeeling/hero.webp",
+    "size_bytes": 272444,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Darjeeling",
+    "source_url": "https://en.wikipedia.org/wiki/Darjeeling",
+    "asset_type": "wikipedia_lead_photo_webp",
+    "verified": true
+  },
+  {
+    "city": "gangtok",
+    "file": "src/assets/cities/gangtok/hero.webp",
+    "size_bytes": 170622,
+    "license": "Wikimedia Commons (CC/open — see source_url)",
+    "artist": "Gangtok",
+    "source_url": "https://en.wikipedia.org/wiki/Gangtok",
+    "asset_type": "wikipedia_lead_photo_webp",
     "verified": true
   }
 ]
