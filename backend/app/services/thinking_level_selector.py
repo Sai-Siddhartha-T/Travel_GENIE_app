@@ -81,15 +81,12 @@ class ThinkingLevelDecision(BaseModel):
 
 def normalize_thinking_level(raw: str | None, *, fallback: ThinkingLevelStr | None = None) -> ThinkingLevelStr:
     """Validate and normalize a lowercase thinking level for Live Interactions API."""
-    safe_fallback: ThinkingLevelStr = (
-        fallback
-        if fallback in SUPPORTED_THINKING_LEVELS
-        else (
-            settings.chitragupt_default_thinking_level
-            if settings.chitragupt_default_thinking_level in SUPPORTED_THINKING_LEVELS
-            else "medium"
-        )
-    )
+    if fallback in SUPPORTED_THINKING_LEVELS:
+        safe_fallback: ThinkingLevelStr = fallback  # type: ignore[assignment]
+    elif settings.chitragupt_default_thinking_level in SUPPORTED_THINKING_LEVELS:
+        safe_fallback = settings.chitragupt_default_thinking_level  # type: ignore[assignment]
+    else:
+        safe_fallback = "medium"
     if not raw:
         return safe_fallback
     norm = str(raw).strip().lower()
@@ -107,7 +104,7 @@ def to_generate_content_thinking_level(level: str | None) -> str:
 def _detect_conflicts(lower: str) -> list[str]:
     conflicts: list[str] = []
     if any(w in lower for w in ("luxury", "5 star", "5-star", "five star")) and (
-        re.search(r"(?:under|below|max|within)\s*₹?\s*(?:[1-2],?\d{3}|[5-9]\d{2})\b", lower)
+        re.search(r"(?:under|below|max|within)(?:[ \t]*₹[ \t]*|[ \t]+)(?:[1-2],?\d{3}|[5-9]\d{2})\b", lower)
         or "super cheap" in lower
         or "dirt cheap" in lower
         or "tiny budget" in lower
@@ -142,66 +139,50 @@ def _count_constraints(lower: str) -> int:
     return hits
 
 
-def select_thinking_level(
-    text: str,
-    *,
-    has_active_trip: bool = False,
-    history: list[dict[str, Any]] | None = None,
-    plan_draft: dict[str, Any] | None = None,
-    explicit_override: str | None = None,
+def _decision(
+    level: ThinkingLevelStr,
+    complexity_score: float,
+    task_type: str,
+    requires_optimization: bool,
+    reason: str,
+    confidence: float,
 ) -> ThinkingLevelDecision:
-    """Deterministically select minimal / low / medium / high thinking level."""
-    if not settings.chitragupt_auto_thinking:
-        lvl = normalize_thinking_level(settings.chitragupt_default_thinking_level)
-        return ThinkingLevelDecision(
-            thinking_level=lvl,
-            complexity_score=0.5,
-            task_type="configured_default",
-            requires_optimization=False,
-            reason="Automatic thinking selection disabled via CHITRAGUPT_AUTO_THINKING=false",
-            confidence=1.0,
-            ui_label=UI_LABELS[lvl],
-            should_recreate_live_session=False,
-        )
-
-    if explicit_override:
-        lvl = normalize_thinking_level(explicit_override)
-        return ThinkingLevelDecision(
-            thinking_level=lvl,
-            complexity_score={"minimal": 0.1, "low": 0.3, "medium": 0.6, "high": 0.9}[lvl],
-            task_type="explicit_override",
-            requires_optimization=lvl in ("medium", "high"),
-            reason=f"Explicit validated override: {lvl}",
-            confidence=1.0,
-            ui_label=UI_LABELS[lvl],
-            should_recreate_live_session=False,
-        )
-
-    clean = (text or "").strip()
-    lower = clean.lower().rstrip("!.?,;:")
-    words = lower.split()
-
-    cities_mentioned = {
-        "bengaluru" if c == "bangalore" else ("mysuru" if c == "mysore" else c)
-        for c in _KNOWN_CITIES
-        if re.search(rf"\b{re.escape(c)}\b", lower)
-    }
-    conflicts = _detect_conflicts(lower)
-    constraint_count = _count_constraints(lower)
-    recent_history = list(history or [])[-6:]
-    recent_text = " ".join(str(h.get("text") or h.get("content") or "").lower() for h in recent_history)
-    draft_active = bool(plan_draft and (plan_draft.get("origin") or plan_draft.get("destination")))
-    draft_has_missing = bool(plan_draft and plan_draft.get("missing_fields"))
-
-    # 1. HIGH — Multi-city optimization, conflicting constraints, major restructuring, complex combo
-    is_multi_city = (
-        len(cities_mentioned) >= 3
-        or any(p in lower for p in ("multi-city", "multi city", "multiple cities", "3 cities", "three cities", "4 cities", "four cities"))
+    return ThinkingLevelDecision(
+        thinking_level=level,
+        complexity_score=complexity_score,
+        task_type=task_type,
+        requires_optimization=requires_optimization,
+        reason=reason,
+        confidence=confidence,
+        ui_label=UI_LABELS[level],
+        should_recreate_live_session=False,
     )
-    is_restructure = any(
-        p in lower
-        for p in ("restructure", "replan everything", "rebuild the whole", "overhaul", "reorganize entire", "redo the entire")
+
+
+def _classify_high_complexity(
+    lower: str,
+    cities_mentioned: set[str],
+    conflicts: list[str],
+    constraint_count: int,
+) -> ThinkingLevelDecision | None:
+    if conflicts:
+        return _decision(
+            "high", 0.92, "conflicting_constraints", True,
+            f"Conflicting travel constraints detected ({', '.join(conflicts)})", 0.93,
+        )
+    is_multi_city = len(cities_mentioned) >= 3 or any(
+        p in lower for p in ("multi-city", "multi city", "multiple cities", "3 cities", "three cities", "4 cities", "four cities")
     )
+    if is_multi_city:
+        return _decision(
+            "high", 0.94, "multi_city_optimization", True,
+            f"Multi-city itinerary optimization ({len(cities_mentioned)} cities referenced)", 0.95,
+        )
+    if any(p in lower for p in ("restructure", "replan everything", "rebuild the whole", "overhaul", "reorganize entire", "redo the entire")):
+        return _decision(
+            "high", 0.88, "trip_restructuring", True,
+            "Major trip restructuring and dependent replanning requested", 0.9,
+        )
     combined_modes = sum(
         1 for grp in (
             ("flight", "flights", "fly"),
@@ -213,54 +194,161 @@ def select_thinking_level(
         )
         if any(tok in lower for tok in grp)
     )
-    is_complex_combo = combined_modes >= 4 and (constraint_count >= 2 or "optimi" in lower or "schedule" in lower)
+    if combined_modes >= 4 and (constraint_count >= 2 or "optimi" in lower or "schedule" in lower):
+        return _decision(
+            "high", 0.86, "complex_multi_modal_optimization", True,
+            f"Complex combination of {combined_modes} travel domains with {constraint_count} constraints", 0.89,
+        )
+    return None
 
-    if conflicts:
-        return ThinkingLevelDecision(
-            thinking_level="high",
-            complexity_score=0.92,
-            task_type="conflicting_constraints",
-            requires_optimization=True,
-            reason=f"Conflicting travel constraints detected ({', '.join(conflicts)})",
-            confidence=0.93,
-            ui_label=UI_LABELS["high"],
-            should_recreate_live_session=False,
+
+def _classify_minimal_turn(
+    lower: str,
+    words: list[str],
+    *,
+    has_task_keyword: bool,
+    draft_active: bool,
+    draft_has_missing: bool,
+    has_active_trip: bool,
+) -> ThinkingLevelDecision | None:
+    if (lower in _GREETINGS or lower in _ACKNOWLEDGEMENTS) and not (draft_has_missing and re.search(r"\d", lower)):
+        task = "greeting" if lower in _GREETINGS else "acknowledgement"
+        return _decision(
+            "minimal", 0.08, task, False,
+            "Simple greeting or acknowledgement with no tool or optimization dependency", 0.97,
         )
-    if is_multi_city:
-        return ThinkingLevelDecision(
-            thinking_level="high",
-            complexity_score=0.94,
-            task_type="multi_city_optimization",
-            requires_optimization=True,
-            reason=f"Multi-city itinerary optimization ({len(cities_mentioned)} cities referenced)",
-            confidence=0.95,
-            ui_label=UI_LABELS["high"],
-            should_recreate_live_session=False,
+    if not has_task_keyword and not draft_active and not has_active_trip and len(words) <= 6 and any(
+        p in lower for p in ("who ", "what time", "how's it", "are you there", "repeat that", "say again", "bye", "goodnight")
+    ):
+        return _decision(
+            "minimal", 0.14, "conversational_followup", False,
+            "Lightweight conversational query requiring low-latency reply", 0.88,
         )
-    if is_restructure:
-        return ThinkingLevelDecision(
-            thinking_level="high",
-            complexity_score=0.88,
-            task_type="trip_restructuring",
-            requires_optimization=True,
-            reason="Major trip restructuring and dependent replanning requested",
-            confidence=0.9,
-            ui_label=UI_LABELS["high"],
-            should_recreate_live_session=False,
+    return None
+
+
+def _classify_active_followup(
+    lower: str,
+    recent_text: str,
+    *,
+    draft_has_missing: bool,
+) -> ThinkingLevelDecision | None:
+    if any(w in lower for w in ("cheaper", "less expensive", "tighter", "earlier", "later", "swap", "another", "change")):
+        return _decision(
+            "medium", 0.64, "itinerary_modification", True,
+            "Context-aware modification follow-up on active trip or plan draft", 0.86,
         )
-    if is_complex_combo:
-        return ThinkingLevelDecision(
-            thinking_level="high",
-            complexity_score=0.86,
-            task_type="complex_multi_modal_optimization",
-            requires_optimization=True,
-            reason=f"Complex combination of {combined_modes} travel domains with {constraint_count} constraints",
-            confidence=0.89,
-            ui_label=UI_LABELS["high"],
-            should_recreate_live_session=False,
+    if draft_has_missing and (
+        re.search(r"\d{4}-\d{2}-\d{2}", lower)
+        or re.search(r"\b\d{1,2}\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", lower)
+    ):
+        return _decision(
+            "medium", 0.58, "plan_slot_fill", False,
+            "Date slot-fill continuing an active Plan & Launch orchestration draft", 0.9,
+        )
+    if "multi-city" in recent_text or "conflict" in recent_text:
+        return _decision(
+            "high", 0.82, "complex_followup", True,
+            "Follow-up continuing an active high-complexity optimization conversation", 0.82,
+        )
+    return None
+
+
+def _classify_medium_turn(
+    lower: str,
+    constraint_count: int,
+    *,
+    has_active_trip: bool,
+) -> ThinkingLevelDecision | None:
+    if any(p in lower for p in ("compare", "side by side", "vs ", "versus", "which is better")):
+        return _decision(
+            "medium", 0.62, "comparison", False,
+            "Comparing multiple transport or hotel options against budget/preferences", 0.9,
+        )
+    mod_kw = ("modify", "remove ", "drop ", "move ", "reschedule", "add ", "swap ", "replace ", "shift ", "make it cheaper", "less expensive", "adjust budget")
+    if any(p in lower for p in mod_kw) and (has_active_trip or any(k in lower for k in ("itinerary", "day ", "museum", "budget"))):
+        return _decision(
+            "medium", 0.68, "itinerary_modification", True,
+            "Itinerary or budget modification with dependent scheduling constraints", 0.9,
+        )
+    gen_kw = ("plan ", "launch", "create itinerary", "full itinerary", "complete all", "generate itinerary", "book a trip", "book from")
+    if any(p in lower for p in gen_kw) or (
+        re.search(r"\b\d+(?:[ \t]*-[ \t]*|[ \t]*)day\b", lower)
+        and any(w in lower for w in ("trip", "itinerary", "tour", "travel"))
+    ):
+        return _decision(
+            "medium", 0.72, "itinerary_generation", True,
+            f"Full itinerary generation/orchestration ({constraint_count} constraints detected)", 0.91,
+        )
+    if any(p in lower for p in ("allocate", "split budget", "cost breakdown", "budget breakdown", "recalculate budget", "analyze budget", "specialist")):
+        return _decision(
+            "medium", 0.63, "budget_allocation", True,
+            "Budget allocation or specialist analysis across trip categories", 0.88,
+        )
+    if any(p in lower for p in ("approve", "authorize", "initiate payment", "booking proposal", "pay ")):
+        return _decision(
+            "medium", 0.6, "booking_action", False,
+            "Authorization/booking workflow requiring careful HITL safety checks", 0.92,
+        )
+    if constraint_count >= 2:
+        return _decision(
+            "medium", 0.66, "constrained_search", False,
+            f"Request combines {constraint_count} constraints requiring balanced filtering", 0.85,
+        )
+    return None
+
+
+def _classify_low_turn(lower: str) -> ThinkingLevelDecision | None:
+    rules: tuple[tuple[tuple[str, ...], float, str, str, float], ...] = (
+        (("hotel", "hotels", "stay", "resort", "lodge"), 0.28, "hotel_search", "Straightforward hotel lookup/filtering without multi-day optimization", 0.9),
+        (("restaurant", "restaurants", "cafe", "cafes", "food", "dining", "eat"), 0.26, "restaurant_search", "Simple restaurant or cafe discovery query", 0.9),
+        (("flight", "flights", "train", "trains", "bus", "buses", "cab", "ola", "rail", "irctc"), 0.31, "transport_query", "Straightforward transport option lookup", 0.89),
+        (("attraction", "attractions", "places to visit", "sightseeing", "destination", "explore", "discover", "cities", "visit "), 0.25, "destination_discovery", "Simple destination or attraction discovery query", 0.88),
+        (("past booking", "my tickets", "my bookings", "remember", "recall", "show itinerary", "my itinerary", "status", "open ", "go to "), 0.24, "lookup_or_navigation", "Direct read/lookup or UI navigation action", 0.87),
+    )
+    for keywords, score, task_type, reason, confidence in rules:
+        if any(kw in lower for kw in keywords):
+            return _decision("low", score, task_type, False, reason, confidence)
+    return None
+
+
+def select_thinking_level(
+    text: str,
+    *,
+    has_active_trip: bool = False,
+    history: list[dict[str, Any]] | None = None,
+    plan_draft: dict[str, Any] | None = None,
+    explicit_override: str | None = None,
+) -> ThinkingLevelDecision:
+    """Deterministically select minimal / low / medium / high thinking level."""
+    if not settings.chitragupt_auto_thinking:
+        lvl = normalize_thinking_level(settings.chitragupt_default_thinking_level)
+        return _decision(lvl, 0.5, "configured_default", False, "Automatic thinking selection disabled via CHITRAGUPT_AUTO_THINKING=false", 1.0)
+
+    if explicit_override:
+        lvl = normalize_thinking_level(explicit_override)
+        return _decision(
+            lvl, {"minimal": 0.1, "low": 0.3, "medium": 0.6, "high": 0.9}[lvl],
+            "explicit_override", lvl in ("medium", "high"), f"Explicit validated override: {lvl}", 1.0,
         )
 
-    # 2. MINIMAL — Pure greetings, acknowledgements, simple conversational turns (no task keywords & not filling draft)
+    lower = (text or "").strip().lower().rstrip("!.?,;:")
+    words = lower.split()
+    cities_mentioned = {
+        "bengaluru" if c == "bangalore" else ("mysuru" if c == "mysore" else c)
+        for c in _KNOWN_CITIES
+        if re.search(rf"\b{re.escape(c)}\b", lower)
+    }
+    conflicts = _detect_conflicts(lower)
+    constraint_count = _count_constraints(lower)
+    recent_text = " ".join(str(h.get("text") or h.get("content") or "").lower() for h in list(history or [])[-6:])
+    draft_active = bool(plan_draft and (plan_draft.get("origin") or plan_draft.get("destination")))
+    draft_has_missing = bool(plan_draft and plan_draft.get("missing_fields"))
+
+    high = _classify_high_complexity(lower, cities_mentioned, conflicts, constraint_count)
+    if high is not None:
+        return high
+
     has_task_keyword = any(
         w in lower
         for w in (
@@ -271,202 +359,29 @@ def select_thinking_level(
             "destination", "where", "find", "search", "show", "open", "route", "optimi",
         )
     )
-    if (lower in _GREETINGS or lower in _ACKNOWLEDGEMENTS) and not (draft_has_missing and re.search(r"\d", lower)):
-        return ThinkingLevelDecision(
-            thinking_level="minimal",
-            complexity_score=0.08,
-            task_type="greeting" if lower in _GREETINGS else "acknowledgement",
-            requires_optimization=False,
-            reason="Simple greeting or acknowledgement with no tool or optimization dependency",
-            confidence=0.97,
-            ui_label=UI_LABELS["minimal"],
-            should_recreate_live_session=False,
-        )
-    if not has_task_keyword and not draft_active and not has_active_trip and len(words) <= 6 and any(
-        p in lower for p in ("who ", "what time", "how's it", "are you there", "repeat that", "say again", "bye", "goodnight")
-    ):
-        return ThinkingLevelDecision(
-            thinking_level="minimal",
-            complexity_score=0.14,
-            task_type="conversational_followup",
-            requires_optimization=False,
-            reason="Lightweight conversational query requiring low-latency reply",
-            confidence=0.88,
-            ui_label=UI_LABELS["minimal"],
-            should_recreate_live_session=False,
-        )
+    minimal = _classify_minimal_turn(
+        lower, words,
+        has_task_keyword=has_task_keyword, draft_active=draft_active,
+        draft_has_missing=draft_has_missing, has_active_trip=has_active_trip,
+    )
+    if minimal is not None:
+        return minimal
 
-    # 3. Context-aware elevation for short follow-ups inside an active trip / optimization / draft flow
     if not has_task_keyword and (has_active_trip or draft_active):
-        if any(w in lower for w in ("cheaper", "less expensive", "tighter", "earlier", "later", "swap", "another", "change")):
-            return ThinkingLevelDecision(
-                thinking_level="medium",
-                complexity_score=0.64,
-                task_type="itinerary_modification",
-                requires_optimization=True,
-                reason="Context-aware modification follow-up on active trip or plan draft",
-                confidence=0.86,
-                ui_label=UI_LABELS["medium"],
-                should_recreate_live_session=False,
-            )
-        if draft_has_missing and (re.search(r"\d{4}-\d{2}-\d{2}", lower) or re.search(r"\b\d{1,2}\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", lower)):
-            return ThinkingLevelDecision(
-                thinking_level="medium",
-                complexity_score=0.58,
-                task_type="plan_slot_fill",
-                requires_optimization=False,
-                reason="Date slot-fill continuing an active Plan & Launch orchestration draft",
-                confidence=0.9,
-                ui_label=UI_LABELS["medium"],
-                should_recreate_live_session=False,
-            )
-        if "multi-city" in recent_text or "conflict" in recent_text:
-            return ThinkingLevelDecision(
-                thinking_level="high",
-                complexity_score=0.82,
-                task_type="complex_followup",
-                requires_optimization=True,
-                reason="Follow-up continuing an active high-complexity optimization conversation",
-                confidence=0.82,
-                ui_label=UI_LABELS["high"],
-                should_recreate_live_session=False,
-            )
+        followup = _classify_active_followup(lower, recent_text, draft_has_missing=draft_has_missing)
+        if followup is not None:
+            return followup
 
-    # 4. MEDIUM — Full itinerary generation, day-wise modification, comparisons, budget allocation, multi-constraint, booking
-    if any(p in lower for p in ("compare", "side by side", "vs ", "versus", "which is better")):
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.62,
-            task_type="comparison",
-            requires_optimization=False,
-            reason="Comparing multiple transport or hotel options against budget/preferences",
-            confidence=0.9,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
-    if any(p in lower for p in ("modify", "remove ", "drop ", "move ", "reschedule", "add ", "swap ", "replace ", "shift ", "make it cheaper", "less expensive", "adjust budget")) and (has_active_trip or "itinerary" in lower or "day " in lower or "museum" in lower or "budget" in lower):
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.68,
-            task_type="itinerary_modification",
-            requires_optimization=True,
-            reason="Itinerary or budget modification with dependent scheduling constraints",
-            confidence=0.9,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
-    if any(p in lower for p in ("plan ", "launch", "create itinerary", "full itinerary", "complete all", "generate itinerary", "book a trip", "book from")) or (
-        re.search(r"\b\d+\s*-?\s*day\b", lower) and any(w in lower for w in ("trip", "itinerary", "tour", "travel"))
-    ):
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.72,
-            task_type="itinerary_generation",
-            requires_optimization=True,
-            reason=f"Full itinerary generation/orchestration ({constraint_count} constraints detected)",
-            confidence=0.91,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
-    if any(p in lower for p in ("allocate", "split budget", "cost breakdown", "budget breakdown", "recalculate budget", "analyze budget", "specialist")):
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.63,
-            task_type="budget_allocation",
-            requires_optimization=True,
-            reason="Budget allocation or specialist analysis across trip categories",
-            confidence=0.88,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
-    if any(p in lower for p in ("approve", "authorize", "initiate payment", "booking proposal", "pay ")):
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.6,
-            task_type="booking_action",
-            requires_optimization=False,
-            reason="Authorization/booking workflow requiring careful HITL safety checks",
-            confidence=0.92,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
-    if constraint_count >= 2:
-        return ThinkingLevelDecision(
-            thinking_level="medium",
-            complexity_score=0.66,
-            task_type="constrained_search",
-            requires_optimization=False,
-            reason=f"Request combines {constraint_count} constraints requiring balanced filtering",
-            confidence=0.85,
-            ui_label=UI_LABELS["medium"],
-            should_recreate_live_session=False,
-        )
+    medium = _classify_medium_turn(lower, constraint_count, has_active_trip=has_active_trip)
+    if medium is not None:
+        return medium
 
-    # 5. LOW — Simple discovery, hotel/restaurant/attraction/transport searches, straightforward filters
-    if any(w in lower for w in ("hotel", "hotels", "stay", "resort", "lodge")):
-        return ThinkingLevelDecision(
-            thinking_level="low",
-            complexity_score=0.28,
-            task_type="hotel_search",
-            requires_optimization=False,
-            reason="Straightforward hotel lookup/filtering without multi-day optimization",
-            confidence=0.9,
-            ui_label=UI_LABELS["low"],
-            should_recreate_live_session=False,
-        )
-    if any(w in lower for w in ("restaurant", "restaurants", "cafe", "cafes", "food", "dining", "eat")):
-        return ThinkingLevelDecision(
-            thinking_level="low",
-            complexity_score=0.26,
-            task_type="restaurant_search",
-            requires_optimization=False,
-            reason="Simple restaurant or cafe discovery query",
-            confidence=0.9,
-            ui_label=UI_LABELS["low"],
-            should_recreate_live_session=False,
-        )
-    if any(w in lower for w in ("flight", "flights", "train", "trains", "bus", "buses", "cab", "ola", "rail", "irctc")):
-        return ThinkingLevelDecision(
-            thinking_level="low",
-            complexity_score=0.31,
-            task_type="transport_query",
-            requires_optimization=False,
-            reason="Straightforward transport option lookup",
-            confidence=0.89,
-            ui_label=UI_LABELS["low"],
-            should_recreate_live_session=False,
-        )
-    if any(w in lower for w in ("attraction", "attractions", "places to visit", "sightseeing", "destination", "explore", "discover", "cities", "visit ")):
-        return ThinkingLevelDecision(
-            thinking_level="low",
-            complexity_score=0.25,
-            task_type="destination_discovery",
-            requires_optimization=False,
-            reason="Simple destination or attraction discovery query",
-            confidence=0.88,
-            ui_label=UI_LABELS["low"],
-            should_recreate_live_session=False,
-        )
-    if any(w in lower for w in ("past booking", "my tickets", "my bookings", "remember", "recall", "show itinerary", "my itinerary", "status", "open ", "go to ")):
-        return ThinkingLevelDecision(
-            thinking_level="low",
-            complexity_score=0.24,
-            task_type="lookup_or_navigation",
-            requires_optimization=False,
-            reason="Direct read/lookup or UI navigation action",
-            confidence=0.87,
-            ui_label=UI_LABELS["low"],
-            should_recreate_live_session=False,
-        )
+    low = _classify_low_turn(lower)
+    if low is not None:
+        return low
 
-    # 6. Safe fallback: MEDIUM whenever classification is ambiguous or uncertain
-    return ThinkingLevelDecision(
-        thinking_level=normalize_thinking_level(settings.chitragupt_default_thinking_level, fallback="medium"),
-        complexity_score=0.5,
-        task_type="ambiguous_request",
-        requires_optimization=False,
-        reason="Ambiguous or unclassified request — defaulting safely to medium thinking",
-        confidence=0.55,
-        ui_label=UI_LABELS[normalize_thinking_level(settings.chitragupt_default_thinking_level, fallback="medium")],
-        should_recreate_live_session=False,
+    fallback_lvl = normalize_thinking_level(settings.chitragupt_default_thinking_level, fallback="medium")
+    return _decision(
+        fallback_lvl, 0.5, "ambiguous_request", False,
+        "Ambiguous or unclassified request — defaulting safely to medium thinking", 0.55,
     )

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+_ST_TN = "Tamil Nadu"
+_ST_HP = "Himachal Pradesh"
+_ST_UP = "Uttar Pradesh"
+
 
 def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[Any, ...]:
     def _lm(name: str, cat: str, lat: float, lng: float, rating: float, mins: int) -> LandmarkSpec:
@@ -66,7 +70,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="chennai", name="Chennai", state="Tamil Nadu", region="South", airport_code="MAA",
+            id="chennai", name="Chennai", state=_ST_TN, region="South", airport_code="MAA",
             latitude=13.0827, longitude=80.2707, planning_radius_km=35,
             aliases=("madras",), categories=("Heritage", "Beaches", "Culture", "Spiritual"),
             languages=("Tamil", "English", "Telugu"),
@@ -170,7 +174,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="manali", name="Manali", state="Himachal Pradesh", region="North", airport_code="KUU",
+            id="manali", name="Manali", state=_ST_HP, region="North", airport_code="KUU",
             destination_type="hill_station", latitude=32.2396, longitude=77.1887, planning_radius_km=35,
             aliases=("old manali", "solang"), categories=("Mountains", "Adventure", "Nature"),
             languages=("Hindi", "Pahadi", "English"),
@@ -255,7 +259,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="agra", name="Agra", state="Uttar Pradesh", region="North", airport_code="AGR",
+            id="agra", name="Agra", state=_ST_UP, region="North", airport_code="AGR",
             latitude=27.1767, longitude=78.0081, planning_radius_km=30,
             aliases=("agr", "taj city"), categories=("Heritage", "Culture"),
             languages=("Hindi", "English", "Urdu"),
@@ -272,7 +276,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="varanasi", name="Varanasi", state="Uttar Pradesh", region="North", airport_code="VNS",
+            id="varanasi", name="Varanasi", state=_ST_UP, region="North", airport_code="VNS",
             latitude=25.3176, longitude=82.9739, planning_radius_km=30,
             aliases=("banaras", "benares", "kashi", "vns"), categories=("Spiritual", "Culture", "Heritage"),
             languages=("Hindi", "Bhojpuri", "English"),
@@ -342,7 +346,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="shimla", name="Shimla", state="Himachal Pradesh", region="North", airport_code="SLV",
+            id="shimla", name="Shimla", state=_ST_HP, region="North", airport_code="SLV",
             destination_type="hill_station", latitude=31.1048, longitude=77.1734, planning_radius_km=35,
             aliases=("slv",), categories=("Mountains", "Heritage", "Nature"),
             languages=("Hindi", "Pahadi", "English"),
@@ -440,7 +444,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="dharamshala", name="Dharamshala", state="Himachal Pradesh", region="North", airport_code="DHM",
+            id="dharamshala", name="Dharamshala", state=_ST_HP, region="North", airport_code="DHM",
             destination_type="hill_station", default_hub_name="McLeod Ganj",
             latitude=32.2190, longitude=76.3234, planning_radius_km=35,
             aliases=("mcleod ganj", "mcleodganj", "dhm", "dharamsala"), categories=("Mountains", "Spiritual", "Nature", "Adventure"),
@@ -471,7 +475,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="lucknow", name="Lucknow", state="Uttar Pradesh", region="North", airport_code="LKO",
+            id="lucknow", name="Lucknow", state=_ST_UP, region="North", airport_code="LKO",
             latitude=26.8467, longitude=80.9462, planning_radius_km=35,
             aliases=("lko", "city of nawabs"), categories=("Heritage", "Food", "Culture"),
             languages=("Hindi", "Urdu", "English"),
@@ -486,7 +490,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="ayodhya", name="Ayodhya", state="Uttar Pradesh", region="North", airport_code="AYJ",
+            id="ayodhya", name="Ayodhya", state=_ST_UP, region="North", airport_code="AYJ",
             destination_type="town", latitude=26.7922, longitude=82.1998, planning_radius_km=25,
             aliases=("ayj", "faizabad"), categories=("Spiritual", "Heritage", "Culture"),
             languages=("Hindi", "Awadhi", "English"),
@@ -501,7 +505,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="prayagraj", name="Prayagraj", state="Uttar Pradesh", region="North", airport_code="IXD",
+            id="prayagraj", name="Prayagraj", state=_ST_UP, region="North", airport_code="IXD",
             latitude=25.4358, longitude=81.8463, planning_radius_km=30,
             aliases=("allahabad", "prayag", "ixd"), categories=("Spiritual", "Heritage", "Culture"),
             languages=("Hindi", "English"),
@@ -682,7 +686,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="madurai", name="Madurai", state="Tamil Nadu", region="South", airport_code="IXM",
+            id="madurai", name="Madurai", state=_ST_TN, region="South", airport_code="IXM",
             latitude=9.9252, longitude=78.1198, planning_radius_km=30,
             aliases=("ixm", "temple city"), categories=("Spiritual", "Heritage", "Food", "Culture"),
             languages=("Tamil", "English"),
@@ -697,7 +701,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="rameswaram", name="Rameswaram", state="Tamil Nadu", region="South", airport_code="IXM",
+            id="rameswaram", name="Rameswaram", state=_ST_TN, region="South", airport_code="IXM",
             destination_type="town", latitude=9.2876, longitude=79.3129, planning_radius_km=30,
             aliases=("rameshwaram", "pamban"), categories=("Spiritual", "Beaches", "Heritage"),
             languages=("Tamil", "English", "Hindi"),
@@ -712,7 +716,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="ooty", name="Ooty", state="Tamil Nadu", region="South", airport_code="CJB",
+            id="ooty", name="Ooty", state=_ST_TN, region="South", airport_code="CJB",
             destination_type="hill_station", latitude=11.4102, longitude=76.6950, planning_radius_km=30,
             aliases=("udhagamandalam", "nilgiris", "ootacamund"), categories=("Mountains", "Nature", "Culture"),
             languages=("Tamil", "English"),
@@ -727,7 +731,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="kodaikanal", name="Kodaikanal", state="Tamil Nadu", region="South", airport_code="IXM",
+            id="kodaikanal", name="Kodaikanal", state=_ST_TN, region="South", airport_code="IXM",
             destination_type="hill_station", latitude=10.2381, longitude=77.4892, planning_radius_km=25,
             aliases=("kodai",), categories=("Mountains", "Nature", "Adventure"),
             languages=("Tamil", "English"),
@@ -742,7 +746,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
             ),
         ),
         DestinationSpec(
-            id="coimbatore", name="Coimbatore", state="Tamil Nadu", region="South", airport_code="CJB",
+            id="coimbatore", name="Coimbatore", state=_ST_TN, region="South", airport_code="CJB",
             latitude=11.0168, longitude=76.9558, planning_radius_km=40,
             aliases=("cjb", "kovai"), categories=("Spiritual", "Nature", "Culture"),
             languages=("Tamil", "English"),

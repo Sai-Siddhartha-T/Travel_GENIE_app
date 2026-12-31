@@ -33,6 +33,8 @@ from app.services.trip_modes import (
     create_within_city_trip,
     update_multi_destination_stops,
 )
+
+_ACTIVE_TRIP_REQUIRED = "Active trip required"
 from app.services.trip_replanning import (
     diff_itinerary_versions,
     get_trip_progress_snapshot,
@@ -216,7 +218,7 @@ async def _load_trip_dests(session: AsyncSession, trip: Trip) -> list[Destinatio
 
 async def _h_add_dest(args: AddDestArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     stops = await _load_trip_dests(session, trip)
     new_stop = DestinationStopInput(destination=args.destination, stay_days=args.stay_days)
     if args.after_destination:
@@ -234,7 +236,7 @@ async def _h_add_dest(args: AddDestArgs, session: AsyncSession, trip: Trip | Non
 
 async def _h_remove_dest(args: RemoveDestArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     stops = await _load_trip_dests(session, trip)
     target_low = args.destination.casefold()
     kept = [s for s in stops if target_low not in s.destination.casefold()]
@@ -257,7 +259,7 @@ async def _h_remove_dest(args: RemoveDestArgs, session: AsyncSession, trip: Trip
 
 async def _h_reorder_dests(args: ReorderDestArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     cur_stops = await _load_trip_dests(session, trip)
     by_name = {s.destination.casefold(): s for s in cur_stops}
     ordered: list[DestinationStopInput] = []
@@ -275,7 +277,7 @@ async def _h_reorder_dests(args: ReorderDestArgs, session: AsyncSession, trip: T
 
 async def _h_update_duration(args: UpdateDurationArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     stops = await _load_trip_dests(session, trip)
     updated = [
         s.model_copy(update={"stay_days": args.stay_days})
@@ -316,7 +318,7 @@ async def _h_get_active_trip(_args: EmptyPlatformArgs, session: AsyncSession, tr
 
 async def _h_get_progress(_args: EmptyPlatformArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     snap = await get_trip_progress_snapshot(session, trip)
     return (
         snap,
@@ -327,7 +329,7 @@ async def _h_get_progress(_args: EmptyPlatformArgs, session: AsyncSession, trip:
 
 async def _h_mark_completed(args: ActivityStatusArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     pid = args.place_id or args.place_name or f"day-{args.day}-stop"
     snap = await update_activity_progress(
         session,
@@ -344,7 +346,7 @@ async def _h_mark_completed(args: ActivityStatusArgs, session: AsyncSession, tri
 
 async def _h_mark_skipped(args: ActivityStatusArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     pid = args.place_id or args.place_name or f"day-{args.day}-stop"
     snap = await update_activity_progress(
         session,
@@ -361,8 +363,14 @@ async def _h_mark_skipped(args: ActivityStatusArgs, session: AsyncSession, trip:
 
 async def _h_replan_remaining(args: ReplanDaysArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
-    scope = "extend_trip" if (args.extend_or_shorten_days or 0) > 0 else ("shorten_trip" if (args.extend_or_shorten_days or 0) < 0 else "remaining_days")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
+    delta = args.extend_or_shorten_days or 0
+    if delta > 0:
+        scope = "extend_trip"
+    elif delta < 0:
+        scope = "shorten_trip"
+    else:
+        scope = "remaining_days"
     res = await preview_trip_replan(
         session,
         trip,
@@ -382,7 +390,7 @@ async def _h_replan_remaining(args: ReplanDaysArgs, session: AsyncSession, trip:
 
 async def _h_replan_day(args: ReplanOneDayArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     res = await preview_trip_replan(
         session,
         trip,
@@ -402,7 +410,7 @@ async def _h_replan_day(args: ReplanOneDayArgs, session: AsyncSession, trip: Tri
 
 async def _h_replan_dests(args: ReplanDestsArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     res = await preview_trip_replan(
         session,
         trip,
@@ -423,7 +431,7 @@ async def _h_replan_dests(args: ReplanDestsArgs, session: AsyncSession, trip: Tr
 
 async def _h_compare_versions(args: CompareVersionsArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     to_v = args.to_version or max(1, int(trip.current_itinerary_version or 1))
     from_v = min(args.from_version, max(1, to_v - 1)) if to_v > 1 else args.from_version
     diff = await diff_itinerary_versions(session, trip, from_version=from_v, to_version=to_v)
@@ -432,7 +440,7 @@ async def _h_compare_versions(args: CompareVersionsArgs, session: AsyncSession, 
 
 async def _h_restore_version(args: RestoreVersionArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     res = await restore_itinerary_version(session, trip, target_version=args.version, reason=args.reason)
     return (
         res,
@@ -443,7 +451,7 @@ async def _h_restore_version(args: RestoreVersionArgs, session: AsyncSession, tr
 
 async def _h_calc_remaining_budget(_args: EmptyPlatformArgs, session: AsyncSession, trip: Trip | None, _rt: Any, _sess: ChitraguptSession):
     if trip is None:
-        raise ValueError("Active trip required")
+        raise ValueError(_ACTIVE_TRIP_REQUIRED)
     snap = await get_trip_progress_snapshot(session, trip)
     total = float(trip.budget)
     days = max(1, int(snap["total_days"]))
@@ -465,21 +473,21 @@ async def _h_calc_remaining_budget(_args: EmptyPlatformArgs, session: AsyncSessi
 def get_platform_tool_defs() -> list[dict[str, Any]]:
     """Return specs compatible with chitragupt_tools.ToolSpec registration."""
     return [
-        dict(name="create_within_city_trip", description="Create a single-city sightseeing trip with NO origin city and zero intercity legs.", args_model=WithinCityArgs, requires_trip=False, requires_confirmation=False, blocking=False, handler=_h_create_within_city),
-        dict(name="generate_city_itinerary", description="Generate a day-wise local itinerary inside one Indian destination (50 destinations supported).", args_model=WithinCityArgs, requires_trip=False, requires_confirmation=False, blocking=False, handler=_h_create_within_city),
-        dict(name="create_multi_destination_trip", description="Create one unified sequential multi-city journey (Destination N-1 connects to N).", args_model=MultiDestArgs, requires_trip=False, requires_confirmation=False, blocking=False, handler=_h_create_multi_dest),
-        dict(name="add_destination_to_trip", description="Add a destination to the active multi-city journey and recalculate affected legs & budgets.", args_model=AddDestArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_add_dest),
-        dict(name="remove_destination_from_trip", description="Remove a destination from the active journey (optionally extending another stop) and recalculate legs.", args_model=RemoveDestArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_remove_dest),
-        dict(name="reorder_trip_destinations", description="Reorder destinations in the active multi-city trip and recalculate consecutive legs.", args_model=ReorderDestArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_reorder_dests),
-        dict(name="update_destination_duration", description="Change the number of days spent in a destination and recalculate schedules & dates.", args_model=UpdateDurationArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_update_duration),
-        dict(name="get_active_trip", description="Retrieve the active trip details including planning mode and version.", args_model=EmptyPlatformArgs, requires_trip=False, requires_confirmation=False, blocking=False, handler=_h_get_active_trip),
-        dict(name="get_trip_progress", description="Retrieve day-by-day and activity progress for the active trip.", args_model=EmptyPlatformArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_get_progress),
-        dict(name="mark_activity_completed", description="Manually mark a stop as completed for the active trip.", args_model=ActivityStatusArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_mark_completed),
-        dict(name="mark_activity_skipped", description="Manually mark a stop as skipped for the active trip.", args_model=ActivityStatusArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_mark_skipped),
-        dict(name="replan_remaining_days", description="Preview an updated plan for all remaining days (or extend/shorten trip), preserving completed/in-progress/booked stops.", args_model=ReplanDaysArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_replan_remaining),
-        dict(name="replan_selected_day", description="Preview an updated plan for one specific future day without altering other days.", args_model=ReplanOneDayArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_replan_day),
-        dict(name="replan_remaining_destinations", description="Preview skipping or replacing a remaining destination in a multi-city trip with booking conflict warnings.", args_model=ReplanDestsArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_replan_dests),
-        dict(name="compare_itinerary_versions", description="Compare two saved itinerary versions (added, removed, rescheduled stops & budget delta).", args_model=CompareVersionsArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_compare_versions),
-        dict(name="restore_itinerary_version", description="Restore an earlier approved plan version as a new auditable version.", args_model=RestoreVersionArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_restore_version),
-        dict(name="calculate_remaining_trip_budget", description="Calculate remaining budget across upcoming days of the active trip.", args_model=EmptyPlatformArgs, requires_trip=True, requires_confirmation=False, blocking=False, handler=_h_calc_remaining_budget),
+        {"name": "create_within_city_trip", "description": "Create a single-city sightseeing trip with NO origin city and zero intercity legs.", "args_model": WithinCityArgs, "requires_trip": False, "requires_confirmation": False, "blocking": False, "handler": _h_create_within_city},
+        {"name": "generate_city_itinerary", "description": "Generate a day-wise local itinerary inside one Indian destination (50 destinations supported).", "args_model": WithinCityArgs, "requires_trip": False, "requires_confirmation": False, "blocking": False, "handler": _h_create_within_city},
+        {"name": "create_multi_destination_trip", "description": "Create one unified sequential multi-city journey (Destination N-1 connects to N).", "args_model": MultiDestArgs, "requires_trip": False, "requires_confirmation": False, "blocking": False, "handler": _h_create_multi_dest},
+        {"name": "add_destination_to_trip", "description": "Add a destination to the active multi-city journey and recalculate affected legs & budgets.", "args_model": AddDestArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_add_dest},
+        {"name": "remove_destination_from_trip", "description": "Remove a destination from the active journey (optionally extending another stop) and recalculate legs.", "args_model": RemoveDestArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_remove_dest},
+        {"name": "reorder_trip_destinations", "description": "Reorder destinations in the active multi-city trip and recalculate consecutive legs.", "args_model": ReorderDestArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_reorder_dests},
+        {"name": "update_destination_duration", "description": "Change the number of days spent in a destination and recalculate schedules & dates.", "args_model": UpdateDurationArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_update_duration},
+        {"name": "get_active_trip", "description": "Retrieve the active trip details including planning mode and version.", "args_model": EmptyPlatformArgs, "requires_trip": False, "requires_confirmation": False, "blocking": False, "handler": _h_get_active_trip},
+        {"name": "get_trip_progress", "description": "Retrieve day-by-day and activity progress for the active trip.", "args_model": EmptyPlatformArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_get_progress},
+        {"name": "mark_activity_completed", "description": "Manually mark a stop as completed for the active trip.", "args_model": ActivityStatusArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_mark_completed},
+        {"name": "mark_activity_skipped", "description": "Manually mark a stop as skipped for the active trip.", "args_model": ActivityStatusArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_mark_skipped},
+        {"name": "replan_remaining_days", "description": "Preview an updated plan for all remaining days (or extend/shorten trip), preserving completed/in-progress/booked stops.", "args_model": ReplanDaysArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_replan_remaining},
+        {"name": "replan_selected_day", "description": "Preview an updated plan for one specific future day without altering other days.", "args_model": ReplanOneDayArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_replan_day},
+        {"name": "replan_remaining_destinations", "description": "Preview skipping or replacing a remaining destination in a multi-city trip with booking conflict warnings.", "args_model": ReplanDestsArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_replan_dests},
+        {"name": "compare_itinerary_versions", "description": "Compare two saved itinerary versions (added, removed, rescheduled stops & budget delta).", "args_model": CompareVersionsArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_compare_versions},
+        {"name": "restore_itinerary_version", "description": "Restore an earlier approved plan version as a new auditable version.", "args_model": RestoreVersionArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_restore_version},
+        {"name": "calculate_remaining_trip_budget", "description": "Calculate remaining budget across upcoming days of the active trip.", "args_model": EmptyPlatformArgs, "requires_trip": True, "requires_confirmation": False, "blocking": False, "handler": _h_calc_remaining_budget},
     ]

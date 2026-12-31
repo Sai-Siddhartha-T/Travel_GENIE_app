@@ -158,6 +158,18 @@ def estimate_leg_transport(origin: DestinationSpec, dest: DestinationSpec) -> di
     }
 
 
+def _validate_destination_aliases(
+    dest: DestinationSpec,
+    aliases_seen: dict[str, str],
+    errors: list[str],
+) -> None:
+    for key in (dest.id.casefold(), dest.name.casefold(), *(a.casefold() for a in dest.aliases)):
+        prev = aliases_seen.get(key)
+        if prev is not None and prev != dest.id:
+            errors.append(f"Duplicate alias '{key}' shared by {prev} and {dest.id}")
+        aliases_seen[key] = dest.id
+
+
 def validate_destination_registry() -> dict[str, Any]:
     """Validate all 50 destinations for completeness, coordinate bounds & duplicate aliases."""
     ids_seen: set[str] = set()
@@ -171,11 +183,7 @@ def validate_destination_registry() -> dict[str, Any]:
             errors.append(f"Out-of-India coords for {d.id}: ({d.latitude}, {d.longitude})")
         if not d.landmarks:
             errors.append(f"Missing landmarks for {d.id}")
-        for key in (d.id.casefold(), d.name.casefold(), *(a.casefold() for a in d.aliases)):
-            prev = aliases_seen.get(key)
-            if prev is not None and prev != d.id:
-                errors.append(f"Duplicate alias '{key}' shared by {prev} and {d.id}")
-            aliases_seen[key] = d.id
+        _validate_destination_aliases(d, aliases_seen, errors)
     return {
         "valid": len(errors) == 0,
         "count": len(FIFTY_DESTINATIONS),

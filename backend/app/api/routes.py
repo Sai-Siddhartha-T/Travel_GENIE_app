@@ -488,6 +488,97 @@ async def get_trip_pending_modifications(
     return [PendingModificationOut.model_validate(serialize_pending_modification(r)) for r in rows]
 
 
+def _build_trip_travel_request(trip: Trip) -> TravelRequest:
+    return TravelRequest(
+        origin=trip.origin or trip.destination,
+        destination=trip.destination,
+        departure_date=trip.departure_date,
+        return_date=trip.return_date,
+        travellers=trip.travellers,
+        interests=trip.interests,
+        budget=float(trip.budget),
+        currency=trip.currency,
+    )
+
+
+def _extract_anchor_points(
+    run: WorkflowRun,
+    *,
+    near_place_id: str | None = None,
+    day: int | None = None,
+) -> list[Point]:
+    anchor_points: list[Point] = []
+    if not isinstance(run.proposal, dict):
+        return anchor_points
+    for v in run.proposal.get("visits") or []:
+        if not isinstance(v, dict):
+            continue
+        if near_place_id and v.get("place_id") != near_place_id:
+            continue
+        if day is not None and v.get("day") != day:
+            continue
+        if v.get("latitude") is not None and v.get("longitude") is not None:
+            anchor_points.append(Point(latitude=v["latitude"], longitude=v["longitude"]))
+    return anchor_points
+
+
+async def _resume_pending_workflow(
+    session: AsyncSession,
+    runtime: WorkflowRuntime,
+    workflow_id: UUID,
+) -> None:
+    latest_dec = await session.scalar(
+        select(HumanDecision)
+        .where(HumanDecision.workflow_id == workflow_id)
+        .order_by(HumanDecision.itinerary_version.desc())
+        .limit(1)
+    )
+    if latest_dec is None:
+        return
+    resume_payload = {
+        k: v
+        for k, v in (latest_dec.decision or {}).items()
+        if k not in ("request_hash", "result_snapshot")
+    }
+    try:
+        await runtime.resume(workflow_id, resume_payload)
+    except Exception:  # noqa: BLE001
+        logger.exception(
+            "pending_modification_resume_pending",
+            extra={"workflow_id": str(workflow_id)},
+        )
+
+
+async def _confirm_modification_tx(
+    session: AsyncSession,
+    request: Request,
+    trip_id: UUID,
+    proposal_id: UUID,
+    payload: PendingModificationConfirmRequest | None,
+) -> tuple[dict, UUID | None]:
+    async with session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        res = await confirm_and_execute_pending_modification(
+            session,
+            proposal_id,
+            trip_id=trip_id,
+            expected_version=payload.itinerary_version if payload else None,
+            expected_hash=payload.content_hash if payload else None,
+            raise_on_failure=True,
+        )
+        wf_id: UUID | None = None
+        if not res.get("idempotent_replay"):
+            run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip_id))
+            if run is not None and run.status == "decision_pending_resume":
+                wf_id = run.workflow_id
+        return res, wf_id
+
+
+_PAYMENT_ATTEMPT_NOT_FOUND = "PaymentAttempt not found"
+_REFUND_RECORD_NOT_FOUND = "RefundRecord not found"
+
+
 @router.post(
     "/api/trips/{trip_id}/conversation/modifications/{proposal_id}/confirm",
     response_model=PendingModificationOut,
@@ -501,58 +592,15 @@ async def confirm_trip_pending_modification(
     runtime: WorkflowRuntime = Depends(get_runtime),
 ) -> PendingModificationOut:
     await session.rollback()
-    workflow_id_to_resume: UUID | None = None
-    pending_err: PendingModificationError | None = None
-    res: dict = {}
-    async with session.begin():
-        trip = await _get_trip(session, trip_id)
-        _require_trip_access(request, trip)
-        try:
-            res = await confirm_and_execute_pending_modification(
-                session,
-                proposal_id,
-                trip_id=trip_id,
-                expected_version=payload.itinerary_version if payload else None,
-                expected_hash=payload.content_hash if payload else None,
-                raise_on_failure=True,
-            )
-        except PendingModificationError as exc:
-            pending_err = exc
-        if pending_err is None and not res.get("idempotent_replay"):
-            run = await session.scalar(
-                select(WorkflowRun).where(WorkflowRun.trip_id == trip_id)
-            )
-            if run is not None and run.status == "decision_pending_resume":
-                workflow_id_to_resume = run.workflow_id
-
-    if pending_err is not None:
-        raise AppError(
-            pending_err.code,
-            pending_err.message,
-            pending_err.status_code,
-            pending_err.details,
-        ) from pending_err
+    try:
+        res, workflow_id_to_resume = await _confirm_modification_tx(
+            session, request, trip_id, proposal_id, payload
+        )
+    except PendingModificationError as exc:
+        raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
     if workflow_id_to_resume is not None:
-        latest_dec = await session.scalar(
-            select(HumanDecision)
-            .where(HumanDecision.workflow_id == workflow_id_to_resume)
-            .order_by(HumanDecision.itinerary_version.desc())
-            .limit(1)
-        )
-        if latest_dec is not None:
-            resume_payload = {
-                k: v
-                for k, v in (latest_dec.decision or {}).items()
-                if k not in ("request_hash", "result_snapshot")
-            }
-            try:
-                await runtime.resume(workflow_id_to_resume, resume_payload)
-            except Exception:  # noqa: BLE001
-                logger.exception(
-                    "pending_modification_resume_pending",
-                    extra={"workflow_id": str(workflow_id_to_resume)},
-                )
+        await _resume_pending_workflow(session, runtime, workflow_id_to_resume)
     return PendingModificationOut.model_validate(
         {k: v for k, v in res.items() if k not in ("idempotent_replay", "snapshot")}
     )
@@ -595,22 +643,8 @@ async def discover_trip_hotels(
         trip = await _get_trip(session, trip_id)
         _require_trip_access(request, trip)
         run = await _get_run_for_trip(session, trip)
-        travel_req = TravelRequest(
-            origin=trip.origin or trip.destination,
-            destination=trip.destination,
-            departure_date=trip.departure_date,
-            return_date=trip.return_date,
-            travellers=trip.travellers,
-            interests=trip.interests,
-            budget=float(trip.budget),
-            currency=trip.currency,
-        )
-        anchor_points: list[Point] = []
-        if isinstance(run.proposal, dict):
-            for v in run.proposal.get("visits") or []:
-                if isinstance(v, dict) and v.get("latitude") is not None and v.get("longitude") is not None:
-                    if not criteria.near_place_id or v.get("place_id") == criteria.near_place_id:
-                        anchor_points.append(Point(latitude=v["latitude"], longitude=v["longitude"]))
+        travel_req = _build_trip_travel_request(trip)
+        anchor_points = _extract_anchor_points(run, near_place_id=criteria.near_place_id)
         try:
             candidates = await discover_hotels(criteria, trip=travel_req)
         except (ProviderError, ValueError) as exc:
@@ -703,30 +737,10 @@ async def discover_trip_restaurants(
         trip = await _get_trip(session, trip_id)
         _require_trip_access(request, trip)
         run = await _get_run_for_trip(session, trip)
-        travel_req = TravelRequest(
-            origin=trip.origin or trip.destination,
-            destination=trip.destination,
-            departure_date=trip.departure_date,
-            return_date=trip.return_date,
-            travellers=trip.travellers,
-            interests=trip.interests,
-            budget=float(trip.budget),
-            currency=trip.currency,
+        travel_req = _build_trip_travel_request(trip)
+        anchor_points = _extract_anchor_points(
+            run, near_place_id=criteria.near_place_id, day=criteria.day
         )
-        anchor_points: list[Point] = []
-        day_date = None
-        if isinstance(run.proposal, dict):
-            for v in run.proposal.get("visits") or []:
-                if not isinstance(v, dict):
-                    continue
-                if criteria.near_place_id and v.get("place_id") != criteria.near_place_id:
-                    continue
-                if criteria.day is not None and v.get("day") != criteria.day:
-                    continue
-                if v.get("latitude") is not None and v.get("longitude") is not None:
-                    anchor_points.append(Point(latitude=v["latitude"], longitude=v["longitude"]))
-                    if day_date is None and v.get("date"):
-                        day_date = v["date"]
         center = anchor_points[0] if anchor_points else None
         try:
             candidates = await discover_restaurants(
@@ -951,18 +965,17 @@ async def create_trip_booking_proposal(
     body: BookingProposalCreateRequest,
     request: Request,
 ) -> BookingProposalOut:
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                if body.provider_id == "hotelbeds_test":
-                    raise AppError("supplier_quote_required", "Select a Hotelbeds rate first.")
-                proposal = await create_booking_proposal(session, trip_id, body)
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
-            await session.refresh(proposal)
-            return BookingProposalOut.model_validate(proposal)
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            if body.provider_id == "hotelbeds_test":
+                raise AppError("supplier_quote_required", "Select a Hotelbeds rate first.")
+            proposal = await create_booking_proposal(session, trip_id, body)
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+        await session.refresh(proposal)
+        return BookingProposalOut.model_validate(proposal)
 
 
 @router.get(
@@ -1014,18 +1027,17 @@ async def authorize_trip_booking_proposal(
     body: BookingAuthorizationRequest,
     request: Request,
 ) -> BookingAuthorizationOut:
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                _proposal, auth, _attempt = await authorize_booking_proposal(
-                    session, trip_id, proposal_id, body
-                )
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
-            await session.refresh(auth)
-            return BookingAuthorizationOut.model_validate(auth)
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            _proposal, auth, _attempt = await authorize_booking_proposal(
+                session, trip_id, proposal_id, body
+            )
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+        await session.refresh(auth)
+        return BookingAuthorizationOut.model_validate(auth)
 
 
 @router.post(
@@ -1038,18 +1050,17 @@ async def revoke_trip_booking_proposal(
     body: BookingRevokeRequest,
     request: Request,
 ) -> BookingProposalOut:
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                proposal = await revoke_booking_proposal(
-                    session, trip_id, proposal_id, body.reason
-                )
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
-            await session.refresh(proposal)
-            return BookingProposalOut.model_validate(proposal)
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            proposal = await revoke_booking_proposal(
+                session, trip_id, proposal_id, body.reason
+            )
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+        await session.refresh(proposal)
+        return BookingProposalOut.model_validate(proposal)
 
 
 @router.get(
@@ -1099,19 +1110,18 @@ async def ingest_booking_webhook(
             )
         )
     signature = x_razorpay_signature if provider == "razorpay" and x_razorpay_signature else x_booking_signature
-    async with async_session_factory() as session:
-        async with session.begin():
-            try:
-                return await ingest_provider_webhook(
-                    session,
-                    provider=provider,
-                    raw_body=raw_body,
-                    signature_header=signature,
-                    webhook_secret=secret,
-                    event_id_header=x_razorpay_event_id,
-                )
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+    async with async_session_factory() as session, session.begin():
+        try:
+            return await ingest_provider_webhook(
+                session,
+                provider=provider,
+                raw_body=raw_body,
+                signature_header=signature,
+                webhook_secret=secret,
+                event_id_header=x_razorpay_event_id,
+            )
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
 
 def _get_razorpay_client(request: Request) -> RazorpayClient:
@@ -1137,24 +1147,23 @@ async def create_razorpay_payment_order(
     request: Request,
 ) -> RazorpayCheckoutConfigOut:
     rzp_client = _get_razorpay_client(request)
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                proposal = await session.get(BookingProposal, proposal_id)
-                if proposal and proposal.provider_id == "hotelbeds_test" and rzp_client.config.mode != "test":
-                    raise AppError("test_mode_required", "Hotelbeds sandbox requires Razorpay test mode.")
-                _payment, checkout = await create_razorpay_order_for_proposal(
-                    session,
-                    trip_id=trip_id,
-                    proposal_id=proposal_id,
-                    idempotency_key=body.idempotency_key,
-                    razorpay_client=rzp_client,
-                )
-                return checkout
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            proposal = await session.get(BookingProposal, proposal_id)
+            if proposal and proposal.provider_id == "hotelbeds_test" and rzp_client.config.mode != "test":
+                raise AppError("test_mode_required", "Hotelbeds sandbox requires Razorpay test mode.")
+            _payment, checkout = await create_razorpay_order_for_proposal(
+                session,
+                trip_id=trip_id,
+                proposal_id=proposal_id,
+                idempotency_key=body.idempotency_key,
+                razorpay_client=rzp_client,
+            )
+            return checkout
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
 
 @router.post(
@@ -1167,23 +1176,22 @@ async def verify_razorpay_checkout(
     request: Request,
 ) -> PaymentAttemptOut:
     rzp_client = _get_razorpay_client(request)
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                payment = await verify_razorpay_checkout_completion(
-                    session,
-                    trip_id=trip_id,
-                    payment_attempt_id=body.payment_attempt_id,
-                    razorpay_order_id=body.razorpay_order_id,
-                    razorpay_payment_id=body.razorpay_payment_id,
-                    razorpay_signature=body.razorpay_signature,
-                    razorpay_client=rzp_client,
-                )
-                return PaymentAttemptOut.model_validate(payment)
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            payment = await verify_razorpay_checkout_completion(
+                session,
+                trip_id=trip_id,
+                payment_attempt_id=body.payment_attempt_id,
+                razorpay_order_id=body.razorpay_order_id,
+                razorpay_payment_id=body.razorpay_payment_id,
+                razorpay_signature=body.razorpay_signature,
+                razorpay_client=rzp_client,
+            )
+            return PaymentAttemptOut.model_validate(payment)
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
 
 @router.get(
@@ -1200,10 +1208,10 @@ async def get_booking_payment_status(
     _require_trip_access(request, trip)
     payment = await session.get(PaymentAttempt, payment_attempt_id)
     if payment is None:
-        raise AppError("payment_attempt_not_found", "PaymentAttempt not found", 404)
+        raise AppError("payment_attempt_not_found", _PAYMENT_ATTEMPT_NOT_FOUND, 404)
     proposal = await session.get(BookingProposal, payment.booking_proposal_id)
     if proposal is None or proposal.trip_id != trip_id:
-        raise AppError("payment_attempt_not_found", "PaymentAttempt not found", 404)
+        raise AppError("payment_attempt_not_found", _PAYMENT_ATTEMPT_NOT_FOUND, 404)
     return PaymentAttemptOut.model_validate(payment)
 
 
@@ -1217,24 +1225,23 @@ async def reconcile_booking_payment(
     request: Request,
 ) -> ReconciliationResult:
     rzp_client = _get_razorpay_client(request)
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            payment = await session.get(PaymentAttempt, payment_attempt_id)
-            if payment is None:
-                raise AppError("payment_attempt_not_found", "PaymentAttempt not found", 404)
-            proposal = await session.get(BookingProposal, payment.booking_proposal_id)
-            if proposal is None or proposal.trip_id != trip_id:
-                raise AppError("payment_attempt_not_found", "PaymentAttempt not found", 404)
-            try:
-                return await reconcile_razorpay_payment(
-                    session,
-                    payment_attempt_id=payment_attempt_id,
-                    razorpay_client=rzp_client,
-                )
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        payment = await session.get(PaymentAttempt, payment_attempt_id)
+        if payment is None:
+            raise AppError("payment_attempt_not_found", _PAYMENT_ATTEMPT_NOT_FOUND, 404)
+        proposal = await session.get(BookingProposal, payment.booking_proposal_id)
+        if proposal is None or proposal.trip_id != trip_id:
+            raise AppError("payment_attempt_not_found", _PAYMENT_ATTEMPT_NOT_FOUND, 404)
+        try:
+            return await reconcile_razorpay_payment(
+                session,
+                payment_attempt_id=payment_attempt_id,
+                razorpay_client=rzp_client,
+            )
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
 
 @router.post(
@@ -1249,24 +1256,23 @@ async def request_booking_payment_refund(
     request: Request,
 ) -> RefundRecordOut:
     rzp_client = _get_razorpay_client(request)
-    async with async_session_factory() as session:
-        async with session.begin():
-            trip = await _get_trip(session, trip_id)
-            _require_trip_access(request, trip)
-            try:
-                refund = await request_razorpay_refund(
-                    session,
-                    trip_id=trip_id,
-                    payment_attempt_id=payment_attempt_id,
-                    refund_amount_paise=body.amount_paise,
-                    reason=body.reason,
-                    idempotency_key=body.idempotency_key,
-                    razorpay_client=rzp_client,
-                    speed=body.speed,
-                )
-                return RefundRecordOut.model_validate(refund)
-            except BookingError as exc:
-                raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
+    async with async_session_factory() as session, session.begin():
+        trip = await _get_trip(session, trip_id)
+        _require_trip_access(request, trip)
+        try:
+            refund = await request_razorpay_refund(
+                session,
+                trip_id=trip_id,
+                payment_attempt_id=payment_attempt_id,
+                refund_amount_paise=body.amount_paise,
+                reason=body.reason,
+                idempotency_key=body.idempotency_key,
+                razorpay_client=rzp_client,
+                speed=body.speed,
+            )
+            return RefundRecordOut.model_validate(refund)
+        except BookingError as exc:
+            raise AppError(exc.code, exc.message, exc.status_code, exc.details) from exc
 
 
 @router.get(
@@ -1283,13 +1289,13 @@ async def get_booking_refund_status(
     _require_trip_access(request, trip)
     refund = await session.get(RefundRecord, refund_id)
     if refund is None:
-        raise AppError("refund_not_found", "RefundRecord not found", 404)
+        raise AppError("refund_not_found", _REFUND_RECORD_NOT_FOUND, 404)
     payment = await session.get(PaymentAttempt, refund.payment_attempt_id)
     if payment is None:
-        raise AppError("refund_not_found", "RefundRecord not found", 404)
+        raise AppError("refund_not_found", _REFUND_RECORD_NOT_FOUND, 404)
     proposal = await session.get(BookingProposal, payment.booking_proposal_id)
     if proposal is None or proposal.trip_id != trip_id:
-        raise AppError("refund_not_found", "RefundRecord not found", 404)
+        raise AppError("refund_not_found", _REFUND_RECORD_NOT_FOUND, 404)
     return RefundRecordOut.model_validate(refund)
 
 

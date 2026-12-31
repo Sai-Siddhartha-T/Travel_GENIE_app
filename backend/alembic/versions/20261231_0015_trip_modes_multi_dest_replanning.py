@@ -14,6 +14,10 @@ down_revision = "0014"
 branch_labels = None
 depends_on = None
 
+_TRIPS_ID_FK = "trips.id"
+_EMPTY_JSON_OBJ = "'{}'::jsonb"
+_SQL_NOW = "now()"
+
 
 def upgrade() -> None:
     op.add_column(
@@ -33,7 +37,7 @@ def upgrade() -> None:
     op.create_table(
         "trip_destinations",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey("trips.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey(_TRIPS_ID_FK, ondelete="CASCADE"), nullable=False),
         sa.Column("sequence_order", sa.Integer(), nullable=False),
         sa.Column("destination_id", sa.String(length=80), nullable=False),
         sa.Column("destination_name", sa.String(length=255), nullable=False),
@@ -43,12 +47,12 @@ def upgrade() -> None:
         sa.Column("allocated_budget", sa.Numeric(14, 2), nullable=False, server_default="0"),
         sa.Column("transport_from_name", sa.String(length=255), nullable=True),
         sa.Column("transport_mode_in", sa.String(length=32), nullable=True),
-        sa.Column("transport_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("hotel_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column("transport_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text(_EMPTY_JSON_OBJ)),
+        sa.Column("hotel_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text(_EMPTY_JSON_OBJ)),
         sa.Column("local_schedule_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="upcoming"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text(_SQL_NOW)),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text(_SQL_NOW)),
         sa.UniqueConstraint("trip_id", "sequence_order", name="uq_trip_destinations_order"),
         sa.CheckConstraint(
             "status IN ('upcoming','active','completed','skipped','cancelled')",
@@ -62,7 +66,7 @@ def upgrade() -> None:
     op.create_table(
         "trip_progress",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey("trips.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey(_TRIPS_ID_FK, ondelete="CASCADE"), nullable=False, unique=True),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="NOT_STARTED"),
         sa.Column("current_day", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("current_destination_id", sa.String(length=80), nullable=True),
@@ -70,7 +74,7 @@ def upgrade() -> None:
         sa.Column("last_known_lng", sa.Float(), nullable=True),
         sa.Column("last_approved_version", sa.Integer(), nullable=True),
         sa.Column("current_version", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text(_SQL_NOW)),
         sa.CheckConstraint(
             "status IN ('NOT_STARTED','IN_PROGRESS','COMPLETED','SKIPPED','CANCELLED','RESCHEDULED')",
             name="ck_trip_progress_status",
@@ -81,7 +85,7 @@ def upgrade() -> None:
     op.create_table(
         "activity_progress",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey("trips.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey(_TRIPS_ID_FK, ondelete="CASCADE"), nullable=False),
         sa.Column("itinerary_version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("day", sa.Integer(), nullable=False),
         sa.Column("place_id", sa.String(length=128), nullable=False),
@@ -90,7 +94,7 @@ def upgrade() -> None:
         sa.Column("is_pinned", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("notes", sa.Text(), nullable=True),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text(_SQL_NOW)),
         sa.UniqueConstraint("trip_id", "itinerary_version", "day", "place_id", name="uq_activity_progress_key"),
         sa.CheckConstraint(
             "status IN ('NOT_STARTED','IN_PROGRESS','COMPLETED','SKIPPED','CANCELLED','RESCHEDULED')",
@@ -102,19 +106,19 @@ def upgrade() -> None:
     op.create_table(
         "replanning_requests",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey("trips.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("trip_id", sa.Uuid(), sa.ForeignKey(_TRIPS_ID_FK, ondelete="CASCADE"), nullable=False),
         sa.Column("base_version", sa.Integer(), nullable=False),
         sa.Column("proposed_version", sa.Integer(), nullable=True),
         sa.Column("scope", sa.String(length=40), nullable=False),
         sa.Column("target_day", sa.Integer(), nullable=True),
         sa.Column("instruction", sa.Text(), nullable=False),
-        sa.Column("constraints_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("proposed_proposal_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
-        sa.Column("diff_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")),
+        sa.Column("constraints_json", postgresql.JSONB(), nullable=False, server_default=sa.text(_EMPTY_JSON_OBJ)),
+        sa.Column("proposed_proposal_json", postgresql.JSONB(), nullable=False, server_default=sa.text(_EMPTY_JSON_OBJ)),
+        sa.Column("diff_summary_json", postgresql.JSONB(), nullable=False, server_default=sa.text(_EMPTY_JSON_OBJ)),
         sa.Column("booking_conflicts_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")),
         sa.Column("status", sa.String(length=32), nullable=False, server_default="awaiting_approval"),
         sa.Column("idempotency_key", sa.String(length=128), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text(_SQL_NOW)),
         sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("trip_id", "idempotency_key", name="uq_replanning_req_idempotency"),
         sa.CheckConstraint(

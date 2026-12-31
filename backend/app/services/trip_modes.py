@@ -801,13 +801,13 @@ async def create_within_city_trip(
         currency=req.currency,
         interests=req.interests,
     )
-    await publish_trip_event(trip.id, "trip_planning_started", {"mode": "within_city", "destination": spec.name})
-    await publish_trip_event(
+    publish_trip_event(trip.id, "trip_planning_started", {"mode": "within_city", "destination": spec.name})
+    publish_trip_event(
         trip.id,
         "destination_search_completed",
         {"destination": spec.name, "candidates": len(candidate_stops), "source": discovery_source},
     )
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "itinerary_generation_progress",
         {"stage": "schedule_optimized", "optimizer": optimizer_status, "stops": len(visits)},
@@ -882,7 +882,7 @@ async def create_within_city_trip(
         initial_dest_id=spec.id,
         dest_rows=[dest_row],
     )
-    await publish_trip_event(trip.id, "itinerary_version_updated", {"version": 1, "mode": "within_city"})
+    publish_trip_event(trip.id, "itinerary_version_updated", {"version": 1, "mode": "within_city"})
     return {
         "trip_id": str(trip.id),
         "workflow_id": str(run.workflow_id),
@@ -1102,7 +1102,7 @@ async def create_multi_destination_trip(
         currency=req.currency,
         interests=req.interests,
     )
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "trip_planning_started",
         {"mode": "multi_destination", "route": " -> ".join(d["destination_name"] for d in dest_items)},
@@ -1111,12 +1111,12 @@ async def create_multi_destination_trip(
     lc_journey = lc_tools["validate_sequential_journey"].invoke(
         {"destinations": [d["destination_name"] for d in dest_items]}
     )
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "destination_search_completed",
         {"destinations_count": len(dest_items), "legs_count": len(legs), "valid": bool(lc_journey.get("valid"))},
     )
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "itinerary_generation_progress",
         {"stage": "multi_city_optimized", "stops": len(visits)},
@@ -1174,7 +1174,7 @@ async def create_multi_destination_trip(
         initial_dest_id=first_dest["destination_id"],
         dest_rows=dest_rows,
     )
-    await publish_trip_event(trip.id, "itinerary_version_updated", {"version": 1, "mode": "multi_destination"})
+    publish_trip_event(trip.id, "itinerary_version_updated", {"version": 1, "mode": "multi_destination"})
     return {
         "trip_id": str(trip.id),
         "workflow_id": str(run.workflow_id),
@@ -1312,7 +1312,7 @@ async def update_multi_destination_stops(
         initial_dest_id=dest_items[0]["destination_id"],
         dest_rows=dest_rows,
     )
-    await publish_trip_event(trip.id, "itinerary_version_updated", {"version": new_version, "route_label": proposal["route_label"]})
+    publish_trip_event(trip.id, "itinerary_version_updated", {"version": new_version, "route_label": proposal["route_label"]})
     return {
         "trip_id": str(trip.id),
         "itinerary_version": new_version,

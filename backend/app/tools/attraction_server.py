@@ -62,11 +62,31 @@ mcp = MCPServer("Travel-Genie-Discovery")
 provider: AttractionProvider = get_attraction_provider()
 
 
+def _append_curated_catalog_attractions(destination: str, live_attractions: list[Attraction]) -> None:
+    """Append curated landmark catalog entries up to 24 unique items without duplicates."""
+    spec = resolve_destination(destination)
+    city_key = spec.id if spec else destination.strip().casefold()
+    catalog = list(CITY_FAMOUS_ATTRACTIONS.get(city_key, []))
+    if not catalog and spec is not None:
+        catalog = list(CITY_FAMOUS_ATTRACTIONS.get(spec.name.casefold(), []))
+    if not catalog:
+        catalog = get_landmarks_for_destination(destination)
+    seen_names = {" ".join(a.name.casefold().split()) for a in live_attractions}
+    for raw in catalog:
+        norm = " ".join(str(raw["name"]).casefold().split())
+        if norm in seen_names:
+            continue
+        seen_names.add(norm)
+        live_attractions.append(Attraction.model_validate(raw))
+        if len(live_attractions) >= 24:
+            break
+
+
 @mcp.tool()
 async def search_attractions(destination: Annotated[str, Field(min_length=1, max_length=200)],
                              interests: list[str], category: str | None = None,
                              bounds: Bounds | None = None, page_token: str | None = None) -> AttractionSearchResult:
-    """Search city attractions using the configured Google/SerpApi, mock, or curated 20-city catalog."""
+    """Search city attractions using the configured Google/SerpApi, mock, or curated 50-city catalog."""
     live_attractions: list[Attraction] = []
     next_token: str | None = None
     is_explicit_mock = os.environ.get("ATTRACTION_PROVIDER") == "mock" or (
@@ -83,21 +103,7 @@ async def search_attractions(destination: Annotated[str, Field(min_length=1, max
             raise
 
     if not is_explicit_mock:
-        spec = resolve_destination(destination)
-        city_key = (spec.id if spec else destination.strip().casefold())
-        catalog = list(CITY_FAMOUS_ATTRACTIONS.get(city_key, []))
-        if not catalog and spec is not None:
-            catalog = list(CITY_FAMOUS_ATTRACTIONS.get(spec.name.casefold(), []))
-        if not catalog:
-            catalog = get_landmarks_for_destination(destination)
-        seen_names = {" ".join(a.name.casefold().split()) for a in live_attractions}
-        for raw in catalog:
-            norm = " ".join(str(raw["name"]).casefold().split())
-            if norm not in seen_names:
-                seen_names.add(norm)
-                live_attractions.append(Attraction.model_validate(raw))
-                if len(live_attractions) >= 24:
-                    break
+        _append_curated_catalog_attractions(destination, live_attractions)
         is_mock = False
 
     return AttractionSearchResult(

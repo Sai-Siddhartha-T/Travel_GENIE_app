@@ -16,7 +16,7 @@ from uuid import UUID
 _SUBSCRIBERS: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
 
 
-async def publish_trip_event(trip_id: UUID | str, event_type: str, payload: dict[str, Any] | None = None) -> None:
+def publish_trip_event(trip_id: UUID | str, event_type: str, payload: dict[str, Any] | None = None) -> None:
     """Broadcast a structured event to every live SSE listener watching trip_id."""
     key = str(trip_id)
     listeners = list(_SUBSCRIBERS.get(key) or ())

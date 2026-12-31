@@ -253,7 +253,7 @@ async def update_trip_progress(
         prog.last_known_lng = req.last_known_lng
     prog.updated_at = _utcnow()
     await session.flush()
-    await publish_trip_event(trip.id, "progress_updated", {"status": prog.status, "current_day": prog.current_day})
+    publish_trip_event(trip.id, "progress_updated", {"status": prog.status, "current_day": prog.current_day})
     return await get_trip_progress_snapshot(session, trip)
 
 
@@ -307,7 +307,7 @@ async def update_activity_progress(
         prog.current_day = max(prog.current_day, req.day)
     prog.updated_at = _utcnow()
     await session.flush()
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "progress_updated",
         {"day": req.day, "place_id": place_id, "status": req.status, "is_pinned": row.is_pinned},
@@ -473,7 +473,7 @@ async def preview_trip_replan(
     req: ReplanPreviewRequest,
 ) -> dict[str, Any]:
     """Generate a draft replanned itinerary & diff WITHOUT mutating the active approved plan."""
-    await publish_trip_event(trip.id, "replanning_started", {"scope": req.scope, "instruction": req.instruction})
+    publish_trip_event(trip.id, "replanning_started", {"scope": req.scope, "instruction": req.instruction})
     if req.idempotency_key:
         existing = await session.scalar(
             select(ReplanningRequest).where(
@@ -528,7 +528,7 @@ async def preview_trip_replan(
         skip_destination=req.skip_destination,
     )
     if conflicts:
-        await publish_trip_event(trip.id, "booking_conflict_detected", {"count": len(conflicts)})
+        publish_trip_event(trip.id, "booking_conflict_detected", {"count": len(conflicts)})
 
     new_interests = req.new_interests or _infer_interests_from_instruction(req.instruction, list(trip.interests or []))
     new_budget = float(req.remaining_budget_inr) if req.remaining_budget_inr is not None else float(trip.budget)
@@ -818,7 +818,7 @@ async def preview_trip_replan(
             )
         )
     await session.flush()
-    await publish_trip_event(
+    publish_trip_event(
         trip.id,
         "approval_required",
         {"replanning_request_id": str(rr.id), "added": len(added), "removed": len(removed), "conflicts": len(conflicts)},
@@ -989,8 +989,8 @@ async def approve_trip_replan(
     rr.proposed_version = next_ver
     rr.resolved_at = _utcnow()
     await session.flush()
-    await publish_trip_event(trip.id, "replanning_completed", {"version": next_ver, "scope": rr.scope})
-    await publish_trip_event(trip.id, "itinerary_version_updated", {"version": next_ver})
+    publish_trip_event(trip.id, "replanning_completed", {"version": next_ver, "scope": rr.scope})
+    publish_trip_event(trip.id, "itinerary_version_updated", {"version": next_ver})
     return {
         "replanning_request_id": str(rr.id),
         "status": "approved",
@@ -1107,7 +1107,7 @@ async def restore_itinerary_version(
     prog.last_approved_version = next_ver
     prog.updated_at = _utcnow()
     await session.flush()
-    await publish_trip_event(trip.id, "itinerary_version_updated", {"version": next_ver, "restored_from": target_version})
+    publish_trip_event(trip.id, "itinerary_version_updated", {"version": next_ver, "restored_from": target_version})
     return {
         "trip_id": str(trip.id),
         "restored_from_version": target_version,
