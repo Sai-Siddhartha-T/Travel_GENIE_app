@@ -240,8 +240,9 @@ def test_user_habit_learning_tracks_intents_and_preferences() -> None:
             },
         )
         assert r.status_code == 200, r.text
+        sess_headers = {"X-Chitragupt-Session-Token": r.json()["session_access_token"]}
 
-        status = client.get("/api/chitragupt/brain/status")
+        status = client.get("/api/chitragupt/brain/status", headers=sess_headers)
         assert status.status_code == 200, status.text
         habits = status.json()["learned_habits"]
         assert isinstance(habits, dict)

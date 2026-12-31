@@ -283,16 +283,33 @@ async def confirm_hitl_action(
                 result={"cancelled": True, "message": "Action cancelled safely."},
             )
 
+        # Finding 7 (P1): Consume single-use HITL confirmation token ATOMICALLY & COMMIT
+        # BEFORE executing any side effect so failures can never leave a replayable token!
+        audit.confirmation_status = "consumed"
+        audit.confirmation_token_hash = None
+        audit_id_val = audit.id
+        tool_call_id_val = audit.tool_call_id
+        tool_name_val = audit.tool_name
+        raw_args_val = dict(audit.arguments_json or {})
+        idem_key_val = audit.idempotency_key
+        cg_session_id_val = cg_session.id
+        trip_id_val = trip.id if trip else None
+
+    async with session.begin():
+        audit_exec = await session.get(ChitraguptToolAuditLog, audit_id_val, with_for_update=True)
+        cg_exec = await session.get(ChitraguptSession, cg_session_id_val)
+        trip_exec = await session.get(Trip, trip_id_val) if trip_id_val is not None else None
+        assert audit_exec is not None and cg_exec is not None
         return await execute_chitragupt_tool(
             session=session,
-            cg_session=cg_session,
-            tool_call_id=audit.tool_call_id,
-            tool_name=audit.tool_name,
-            raw_arguments=audit.arguments_json or {},
-            trip=trip,
+            cg_session=cg_exec,
+            tool_call_id=tool_call_id_val,
+            tool_name=tool_name_val,
+            raw_arguments=raw_args_val,
+            trip=trip_exec,
             runtime=runtime,
-            idempotency_key=audit.idempotency_key,
-            confirmed_audit=audit,
+            idempotency_key=idem_key_val,
+            confirmed_audit=audit_exec,
         )
 
 
@@ -414,10 +431,19 @@ async def run_chitragupt_command(
             from app.core.config import settings
 
             now = datetime.now(timezone.utc)
+            new_sid = uuid4()
+            owner_profile = (
+                (trip.owner_profile_id or f"trip:{trip.id}")
+                if trip is not None
+                else f"guest:{new_sid}"
+            )
+            if trip is not None and not trip.owner_profile_id:
+                trip.owner_profile_id = owner_profile
             session_access_token = secrets.token_urlsafe(32)
             cg_session = ChitraguptSession(
-                id=uuid4(),
+                id=new_sid,
                 trip_id=trip.id if trip else None,
+                owner_profile_id=owner_profile,
                 conversation_id=None,
                 interaction_id=None,
                 model=settings.gemini_live_model,
@@ -504,10 +530,19 @@ async def stream_chitragupt_command(
                 from app.core.config import settings
 
                 now = datetime.now(timezone.utc)
+                new_sid = uuid4()
+                owner_profile = (
+                    (trip.owner_profile_id or f"trip:{trip.id}")
+                    if trip is not None
+                    else f"guest:{new_sid}"
+                )
+                if trip is not None and not trip.owner_profile_id:
+                    trip.owner_profile_id = owner_profile
                 session_access_token = secrets.token_urlsafe(32)
                 cg_session = ChitraguptSession(
-                    id=uuid4(),
+                    id=new_sid,
                     trip_id=trip.id if trip else None,
+                    owner_profile_id=owner_profile,
                     conversation_id=None,
                     interaction_id=None,
                     model=settings.gemini_live_model,
@@ -563,12 +598,55 @@ async def stream_chitragupt_command(
     )
 
 
+async def _resolve_authorized_profile_id(
+    request: Request,
+    session: AsyncSession,
+    *,
+    session_id: UUID | None = None,
+    trip_id: UUID | None = None,
+) -> tuple[str, list[UUID] | None]:
+    """Resolve strict owner_profile_id from an authenticated session or trip token (never 'default')."""
+    supplied_sess_tok = request.headers.get(SESSION_TOKEN_HEADER)
+    if supplied_sess_tok:
+        tok_hash = _hash_token(supplied_sess_tok)
+        stmt = select(ChitraguptSession).where(ChitraguptSession.session_token_hash == tok_hash)
+        if session_id is not None:
+            stmt = stmt.where(ChitraguptSession.id == session_id)
+        cg = await session.scalar(stmt)
+        if cg is None:
+            raise AppError("invalid_session_token", "Chitragupt session token is invalid", 403)
+        profile = cg.owner_profile_id or f"guest:{cg.id}"
+        auth_ids = [cg.trip_id] if cg.trip_id is not None else None
+        return profile, auth_ids
+
+    supplied_trip_tok = request.headers.get(TRIP_TOKEN_HEADER)
+    if supplied_trip_tok and trip_id is not None:
+        trip = await session.get(Trip, trip_id)
+        if trip is None:
+            raise AppError("trip_not_found", "Trip not found", 404)
+        _require_trip_access(request, trip)
+        return trip.owner_profile_id or f"trip:{trip.id}", [trip.id]
+
+    raise AppError(
+        "unauthorized",
+        f"{SESSION_TOKEN_HEADER} or {TRIP_TOKEN_HEADER} (with trip_id) is required for private memory access",
+        401,
+    )
+
+
 @chitragupt_router.get("/brain/status")
 async def get_chitragupt_brain_status(
+    request: Request,
+    trip_id: UUID | None = None,
     session: AsyncSession = Depends(_get_session),
 ) -> dict:
-    """Return configured LLM adapters (Gemini/Groq/Ollama), live web search readiness, and learned habit profile."""
-    habits = await compute_user_habit_profile(session)
+    """Return configured LLM adapters (Gemini/Groq/Ollama), live web search readiness, and caller-scoped habits."""
+    habits: dict = {}
+    if request.headers.get(SESSION_TOKEN_HEADER) or (request.headers.get(TRIP_TOKEN_HEADER) and trip_id):
+        profile_id, auth_ids = await _resolve_authorized_profile_id(request, session, trip_id=trip_id)
+        habits = await compute_user_habit_profile(
+            session, profile_id=profile_id, authorized_trip_ids=auth_ids
+        )
     return {
         **get_brain_readiness(),
         "learned_habits": habits,
@@ -585,14 +663,22 @@ async def get_mcp_planner_manifest() -> dict:
 
 @chitragupt_router.get("/memory")
 async def get_chitragupt_memory(
+    request: Request,
     query: str = "",
     limit: int = 20,
+    trip_id: UUID | None = None,
+    session_id: UUID | None = None,
     session: AsyncSession = Depends(_get_session),
 ) -> dict:
     safe_limit = max(1, min(50, limit))
-    memories = await recall_relevant_memories(session, query=query, limit=safe_limit)
-    behavior = await get_behavior_summary(session, limit=30)
-    past_bookings = await get_past_bookings_context(session, limit=10)
+    profile_id, auth_ids = await _resolve_authorized_profile_id(
+        request, session, session_id=session_id, trip_id=trip_id
+    )
+    memories = await recall_relevant_memories(session, profile_id=profile_id, query=query, limit=safe_limit)
+    behavior = await get_behavior_summary(session, profile_id=profile_id, limit=30)
+    past_bookings = await get_past_bookings_context(
+        session, profile_id=profile_id, authorized_trip_ids=auth_ids, limit=10
+    )
     return {
         "memories": memories,
         "behavior": behavior,
@@ -603,11 +689,16 @@ async def get_chitragupt_memory(
 @chitragupt_router.post("/memory")
 async def create_chitragupt_memory(
     payload: ChitraguptMemoryCreateRequest,
+    request: Request,
     session: AsyncSession = Depends(_get_session),
 ) -> dict:
     async with session.begin():
+        profile_id, _auth_ids = await _resolve_authorized_profile_id(
+            request, session, trip_id=payload.trip_id
+        )
         row = await upsert_user_memory(
             session,
+            profile_id=profile_id,
             memory_type=payload.memory_type,
             memory_key=payload.memory_key,
             content=payload.content,
@@ -629,10 +720,15 @@ async def create_chitragupt_memory(
 @chitragupt_router.delete("/memory/{memory_id}")
 async def remove_chitragupt_memory(
     memory_id: UUID,
+    request: Request,
+    trip_id: UUID | None = None,
     session: AsyncSession = Depends(_get_session),
 ) -> dict:
     async with session.begin():
-        deleted = await delete_user_memory(session, memory_id=memory_id)
+        profile_id, _auth_ids = await _resolve_authorized_profile_id(
+            request, session, trip_id=trip_id
+        )
+        deleted = await delete_user_memory(session, memory_id=memory_id, profile_id=profile_id)
     if not deleted:
         raise AppError("memory_not_found", "Memory entry not found", 404)
     return {"id": str(memory_id), "deleted": True}

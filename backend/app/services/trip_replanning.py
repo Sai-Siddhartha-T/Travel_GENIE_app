@@ -386,20 +386,85 @@ async def _detect_booking_conflicts(
     return conflicts
 
 
-def _compute_visits_diff(old_visits: list[dict[str, Any]], new_visits: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    old_by_day_name = {(int(v.get("day") or 1), str(v.get("name") or "").casefold()): v for v in old_visits}
-    new_by_day_name = {(int(v.get("day") or 1), str(v.get("name") or "").casefold()): v for v in new_visits}
-    old_names = {str(v.get("name") or "").casefold(): v for v in old_visits}
-    new_names = {str(v.get("name") or "").casefold(): v for v in new_visits}
+def _visit_identity_key(v: dict[str, Any]) -> str:
+    """Stable identity for diffing & progress migration (visit_id -> dest+day+place -> day+name)."""
+    if v.get("visit_id"):
+        return f"vid:{v['visit_id']}"
+    dest = str(v.get("destination_id") or "").casefold()
+    pid = str(v.get("base_place_id") or v.get("place_id") or "").casefold()
+    if pid:
+        return f"loc:{dest}:{pid}:{int(v.get('day') or 1)}"
+    return f"name:{dest}:{int(v.get('day') or 1)}:{str(v.get('name') or '').casefold()}"
 
-    added = [v for k, v in new_by_day_name.items() if k[1] not in old_names]
-    removed = [v for k, v in old_by_day_name.items() if k[1] not in new_names]
-    rescheduled = [
-        {"name": v.get("name"), "from_day": old_names[k[1]].get("day"), "to_day": v.get("day")}
-        for k, v in new_by_day_name.items()
-        if k[1] in old_names and int(old_names[k[1]].get("day") or 1) != int(v.get("day") or 1)
-    ]
+
+def _compute_visits_diff(old_visits: list[dict[str, Any]], new_visits: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    old_by_id = {_visit_identity_key(v): v for v in old_visits}
+    new_by_id = {_visit_identity_key(v): v for v in new_visits}
+
+    # Index by (destination_id, base_place_id/name) ONLY for detecting rescheduled moves
+    def _place_group(v: dict[str, Any]) -> tuple[str, str]:
+        dest = str(v.get("destination_id") or "").casefold()
+        label = str(v.get("base_place_id") or v.get("name") or "").casefold()
+        return (dest, label)
+
+    old_unmatched = [v for k, v in old_by_id.items() if k not in new_by_id]
+    new_unmatched = [v for k, v in new_by_id.items() if k not in old_by_id]
+
+    old_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for v in old_unmatched:
+        old_groups.setdefault(_place_group(v), []).append(v)
+
+    added: list[dict[str, Any]] = []
+    rescheduled: list[dict[str, Any]] = []
+    matched_old_keys: set[str] = set()
+    for nv in new_unmatched:
+        grp = old_groups.get(_place_group(nv))
+        if grp:
+            ov = grp.pop(0)
+            matched_old_keys.add(_visit_identity_key(ov))
+            if int(ov.get("day") or 1) != int(nv.get("day") or 1):
+                rescheduled.append(
+                    {
+                        "visit_id": nv.get("visit_id") or ov.get("visit_id"),
+                        "destination_id": nv.get("destination_id"),
+                        "name": nv.get("name"),
+                        "from_day": ov.get("day"),
+                        "to_day": nv.get("day"),
+                    }
+                )
+        else:
+            added.append(nv)
+
+    removed = [v for v in old_unmatched if _visit_identity_key(v) not in matched_old_keys]
     return added, removed, rescheduled
+
+
+def _build_day_destination_map(
+    trip: Trip,
+    dest_rows: list[TripDestination],
+    old_visits: list[dict[str, Any]],
+) -> dict[int, Any]:
+    """Map each 1-based trip day to its actual DestinationSpec (never default earlier days to final city!)."""
+    day_map: dict[int, Any] = {}
+    for dr in dest_rows:
+        sp = resolve_destination(dr.destination_id) or resolve_destination(dr.destination_name)
+        if sp is None:
+            continue
+        cur = dr.arrival_date
+        while cur <= dr.departure_date:
+            d_num = (cur - trip.departure_date).days + 1
+            if d_num >= 1:
+                day_map[d_num] = sp
+            cur += timedelta(days=1)
+    for v in old_visits:
+        d_num = int(v.get("day") or 1)
+        if d_num not in day_map:
+            raw_dest = v.get("destination_id") or v.get("destination_name")
+            if raw_dest:
+                sp = resolve_destination(str(raw_dest))
+                if sp is not None:
+                    day_map[d_num] = sp
+    return day_map
 
 
 async def preview_trip_replan(
@@ -472,39 +537,142 @@ async def preview_trip_replan(
     new_routes: list[dict[str, Any]] = list(old_proposal.get("routes") or [])
     affected_legs: list[dict[str, Any]] = []
 
+    dest_rows_all = (
+        await session.scalars(
+            select(TripDestination).where(TripDestination.trip_id == trip.id).order_by(TripDestination.sequence_order)
+        )
+    ).all()
+    day_dest_map = _build_day_destination_map(trip, list(dest_rows_all), old_visits)
+
+    completed_dest_names: list[str] = []
+    current_dest_name: str | None = None
+    remaining_dest_names: list[str] = []
+
     if req.scope == "remaining_destinations" and (req.skip_destination or req.new_destination):
-        dest_rows = (
-            await session.scalars(
-                select(TripDestination).where(TripDestination.trip_id == trip.id).order_by(TripDestination.sequence_order)
+        # Finding 2 (P0): Separate completed/active historical destinations from future upcoming destinations!
+        locked_dest_rows: list[TripDestination] = []
+        future_dest_rows: list[TripDestination] = []
+        seen_future = False
+        for dr in dest_rows_all:
+            dr_days = {
+                (dr.arrival_date + timedelta(days=offset) - trip.departure_date).days + 1
+                for offset in range(max(1, dr.stay_days))
+            }
+            has_locked_day = bool(dr_days & locked_days)
+            if not seen_future and (dr.status in ("completed", "active") or has_locked_day):
+                locked_dest_rows.append(dr)
+                if dr.status == "active" or (has_locked_day and current_dest_name is None):
+                    current_dest_name = dr.destination_name
+                else:
+                    completed_dest_names.append(dr.destination_name)
+            else:
+                seen_future = True
+                future_dest_rows.append(dr)
+
+        locked_day_nums: set[int] = set()
+        locked_dest_items: list[dict[str, Any]] = []
+        locked_legs: list[dict[str, Any]] = []
+        locked_visits: list[dict[str, Any]] = []
+        locked_routes: list[dict[str, Any]] = []
+        for dr in locked_dest_rows:
+            for offset in range(max(1, dr.stay_days)):
+                locked_day_nums.add((dr.arrival_date + timedelta(days=offset) - trip.departure_date).days + 1)
+            locked_dest_items.append(
+                {
+                    "sequence_order": dr.sequence_order,
+                    "destination_id": dr.destination_id,
+                    "destination_name": dr.destination_name,
+                    "arrival_date": dr.arrival_date.isoformat(),
+                    "departure_date": dr.departure_date.isoformat(),
+                    "stay_days": dr.stay_days,
+                    "hotel_nights": max(0, dr.stay_days - 1),
+                    "allocated_budget_inr": float(dr.allocated_budget),
+                    "transport_from_name": dr.transport_from_name,
+                    "transport_mode_in": dr.transport_mode_in,
+                    "transport_in": dr.transport_summary_json or {},
+                    "hotel": dr.hotel_summary_json or {},
+                    "local_stops": dr.local_schedule_json or [],
+                    "status": dr.status,
+                }
             )
-        ).all()
-        stops: list[DestinationStopInput] = []
+            if dr.transport_summary_json:
+                locked_legs.append(dr.transport_summary_json)
+
+        for v in old_visits:
+            if int(v.get("day") or 1) in locked_day_nums:
+                locked_visits.append(dict(v))
+        for r in old_proposal.get("routes") or []:
+            if int(r.get("day") or 0) in locked_day_nums:
+                locked_routes.append(dict(r))
+
+        future_stops: list[DestinationStopInput] = []
         extra_days = 0
-        for dr in dest_rows:
+        for dr in future_dest_rows:
             if req.skip_destination and dr.destination_name.casefold() == req.skip_destination.casefold():
                 extra_days += dr.stay_days
                 continue
-            stops.append(DestinationStopInput(destination=dr.destination_name, stay_days=dr.stay_days, transport_mode_in=dr.transport_mode_in))
+            future_stops.append(
+                DestinationStopInput(
+                    destination=dr.destination_name,
+                    stay_days=dr.stay_days,
+                    transport_mode_in=dr.transport_mode_in,
+                )
+            )
         if req.new_destination:
-            stops.append(DestinationStopInput(destination=req.new_destination, stay_days=max(1, extra_days or 2)))
-        elif extra_days and stops:
-            stops[-1] = stops[-1].model_copy(update={"stay_days": stops[-1].stay_days + extra_days})
-        if not stops:
+            future_stops.append(DestinationStopInput(destination=req.new_destination, stay_days=max(1, extra_days or 2)))
+        elif extra_days and future_stops:
+            future_stops[-1] = future_stops[-1].model_copy(update={"stay_days": future_stops[-1].stay_days + extra_days})
+
+        if not locked_dest_items and not future_stops:
             raise ValueError("Cannot remove every destination from a trip.")
-        dest_items, legs, rv, rr, end_dt = _assemble_multi_destination_plan(
-            stops,
-            start_date=trip.departure_date,
-            travellers=trip.travellers,
-            total_budget=new_budget,
-            interests=new_interests,
-        )
-        new_visits = rv
-        new_routes = rr
-        affected_legs = legs
+
+        if future_stops:
+            if locked_dest_rows:
+                rem_start_date = locked_dest_rows[-1].departure_date + timedelta(days=1)
+                rem_start_day = max(locked_day_nums or {0}) + 1
+                locked_spend = sum(float(d["allocated_budget_inr"]) for d in locked_dest_items)
+                rem_budget = max(1000.0, new_budget - locked_spend)
+            else:
+                rem_start_date = trip.departure_date
+                rem_start_day = 1
+                rem_budget = new_budget
+            f_dests, f_legs, f_visits, f_routes, end_dt = _assemble_multi_destination_plan(
+                future_stops,
+                start_date=rem_start_date,
+                travellers=trip.travellers,
+                total_budget=rem_budget,
+                interests=new_interests,
+                starting_day_number=rem_start_day,
+            )
+            # Re-sequence future destinations after locked historical destinations
+            seq_base = len(locked_dest_items)
+            for idx_f, fd in enumerate(f_dests):
+                fd["sequence_order"] = seq_base + idx_f
+            dest_items = locked_dest_items + f_dests
+            legs = locked_legs + f_legs
+            new_visits = locked_visits + f_visits
+            new_routes = locked_routes + f_routes
+            affected_legs = f_legs
+            remaining_dest_names = [d["destination_name"] for d in f_dests]
+        else:
+            dest_items = locked_dest_items
+            legs = locked_legs
+            new_visits = locked_visits
+            new_routes = locked_routes
+            affected_legs = []
+            end_dt = locked_dest_rows[-1].departure_date if locked_dest_rows else trip.return_date
+
         new_proposal["destinations"] = dest_items
         new_proposal["intercity_legs"] = legs
         new_proposal["route_label"] = " → ".join(d["destination_name"] for d in dest_items)
         new_proposal["total_days"] = max(1, (end_dt - trip.departure_date).days + 1)
+        new_proposal["destination_state"] = {
+            "completed_destinations": completed_dest_names,
+            "current_destination": current_dest_name,
+            "remaining_destinations": remaining_dest_names,
+            "completed_legs_count": len(locked_legs),
+            "pending_legs_count": len(affected_legs),
+        }
     else:
         delta = int(req.extend_or_shorten_days or 0)
         if req.scope == "extend_trip" and delta == 0:
@@ -512,7 +680,7 @@ async def preview_trip_replan(
         elif req.scope == "shorten_trip" and delta == 0:
             delta = -1
         new_total_days = max(max(locked_days or {0}, default=0), max(1, old_total_days + delta))
-        dest_spec = resolve_destination(trip.destination)
+        fallback_dest_spec = resolve_destination(trip.destination)
 
         for d in range(1, new_total_days + 1):
             d_old = [v for v in old_visits if int(v.get("day") or 1) == d]
@@ -539,12 +707,13 @@ async def preview_trip_replan(
                     v_copy["is_pinned"] = rec.is_pinned
                     kept_locked.append(v_copy)
 
-            if dest_spec is not None:
+            # Finding 2 (P0): Use THAT DAY'S actual destination_id — never blindly use trip.destination!
+            day_dest_spec = day_dest_map.get(d) or fallback_dest_spec
+            if day_dest_spec is not None:
                 d_date = trip.departure_date + timedelta(days=d - 1)
                 pins = [x["name"] for x in kept_locked] + pinned_names_by_day.get(d, [])
-                # Prefer OR-Tools CP-SAT for mutable day; fall back safely if needed
                 dv, dr, _opt_status = _optimize_with_ortools(
-                    dest_spec,
+                    day_dest_spec,
                     start_date=d_date,
                     stay_days=1,
                     starting_day_number=d,
@@ -555,7 +724,7 @@ async def preview_trip_replan(
                 )
                 if not dv:
                     dv, dr = _build_local_day_schedule(
-                        dest_spec,
+                        day_dest_spec,
                         day_number=d,
                         day_date=d_date,
                         interests=new_interests,
@@ -670,15 +839,36 @@ async def approve_trip_replan(
     trip: Trip,
     request_id: UUID,
 ) -> dict[str, Any]:
-    """Commit an approved replanning preview as a NEW immutable itinerary version on the SAME trip."""
+    """Commit an approved replanning preview as a NEW immutable itinerary version on the SAME trip.
+
+    Finding 4 (P1): Locks Trip, WorkflowRun & ReplanningRequest and rejects stale
+    previews whose ``base_version != current_version`` with ValueError (-> HTTP 409).
+    """
+    locked_trip = await session.get(Trip, trip.id, with_for_update=True)
+    assert locked_trip is not None
     rr = await session.get(ReplanningRequest, request_id, with_for_update=True)
-    if rr is None or rr.trip_id != trip.id:
+    if rr is None or rr.trip_id != locked_trip.id:
         raise ValueError("Replanning request not found")
     if rr.status != "awaiting_approval":
         raise ValueError(f"Replanning request is already {rr.status}")
 
-    run, iv = await _get_latest_run_and_version(session, trip)
-    next_ver = max(int(iv.version if iv else 0), int(run.itinerary_version or 0)) + 1
+    run = await session.scalar(
+        select(WorkflowRun).where(WorkflowRun.trip_id == locked_trip.id).with_for_update()
+    )
+    if run is None:
+        raise ValueError("Trip workflow not found")
+    iv = await session.scalar(
+        select(ItineraryVersion)
+        .where(ItineraryVersion.workflow_id == run.workflow_id)
+        .order_by(desc(ItineraryVersion.version))
+    )
+    cur_ver = max(int(iv.version if iv else 0), int(run.itinerary_version or 0))
+    if int(rr.base_version) != cur_ver:
+        raise ValueError(
+            f"Stale replan preview: based on version {rr.base_version}, but current itinerary is version {cur_ver}. Please generate a fresh preview."
+        )
+
+    next_ver = cur_ver + 1
     new_proposal = dict(rr.proposed_proposal_json or {})
     new_proposal["itinerary_version"] = next_ver
     new_proposal["workflow_id"] = str(run.workflow_id)
@@ -694,8 +884,7 @@ async def approve_trip_replan(
         )
     )
 
-    # Carry forward activity statuses & pins onto the new version for matching stops
-    # Key by (day, normalized name) first so a duplicate landmark on a later day never overwrites a COMPLETED/IN_PROGRESS stop!
+    # Carry forward activity statuses & pins onto the new version using stable visit_id FIRST!
     prev_acts = (
         await session.scalars(
             select(ActivityProgress).where(
@@ -704,8 +893,9 @@ async def approve_trip_replan(
             )
         )
     ).all()
+    prev_by_visit_id = {a.visit_id: a for a in prev_acts if a.visit_id}
     prev_by_day_name = {(a.day, a.place_name.casefold()): a for a in prev_acts}
-    prev_by_id = {a.place_id: a for a in prev_acts}
+    prev_by_day_id = {(a.day, a.place_id): a for a in prev_acts}
     for v in new_proposal.get("visits", []):
         st_time = None
         if v.get("start_time"):
@@ -716,6 +906,7 @@ async def approve_trip_replan(
                 st_time = None
         v_day = int(v.get("day") or 1)
         v_pid = str(v["place_id"])[:128]
+        v_vid = str(v["visit_id"])[:128] if v.get("visit_id") else None
         v_name = str(v.get("name") or v_pid)[:255]
         session.add(
             PlannedVisit(
@@ -728,14 +919,19 @@ async def approve_trip_replan(
                 estimated_cost=Decimal(str(v.get("estimated_cost") or 0)),
             )
         )
-        old_a = prev_by_day_name.get((v_day, v_name.casefold())) or prev_by_id.get(v_pid)
+        old_a = (
+            (prev_by_visit_id.get(v_vid) if v_vid else None)
+            or prev_by_day_name.get((v_day, v_name.casefold()))
+            or prev_by_day_id.get((v_day, v_pid))
+        )
         session.add(
             ActivityProgress(
                 trip_id=trip.id,
                 itinerary_version=next_ver,
-                day=int(v.get("day") or 1),
-                place_id=str(v["place_id"])[:128],
-                place_name=str(v.get("name") or v["place_id"])[:255],
+                day=v_day,
+                visit_id=v_vid,
+                place_id=v_pid,
+                place_name=v_name,
                 status=old_a.status if old_a else str(v.get("status") or "NOT_STARTED"),
                 is_pinned=old_a.is_pinned if old_a else bool(v.get("is_pinned")),
                 completed_at=old_a.completed_at if old_a else None,
@@ -773,7 +969,7 @@ async def approve_trip_replan(
                     transport_summary_json=d.get("transport_in") or {},
                     hotel_summary_json=d.get("hotel") or {},
                     local_schedule_json=d.get("local_stops") or [],
-                    status="upcoming",
+                    status=str(d.get("status") or "upcoming"),
                 )
             )
         trip.destination = str(new_proposal["destinations"][-1]["destination_name"])

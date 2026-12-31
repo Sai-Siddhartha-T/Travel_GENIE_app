@@ -707,6 +707,13 @@ async def execute_chitragupt_command(
     """Run an autonomous multi-step command with live screen awareness, auto thinking-level selection, memory, emotion awareness & HITL safety."""
     started_at = time.perf_counter()
     clean_screen = sanitize_screen_state(screen_state) if screen_state else None
+    owner_profile_id = cg_session.owner_profile_id or (
+        trip.owner_profile_id if trip and trip.owner_profile_id else (f"trip:{trip.id}" if trip else f"guest:{cg_session.id}")
+    )
+    if not cg_session.owner_profile_id:
+        cg_session.owner_profile_id = owner_profile_id
+    auth_trip_ids = [trip.id] if trip is not None else None
+
     emotion = analyze_emotion(text)
     thinking_decision = select_thinking_level(
         text,
@@ -728,17 +735,23 @@ async def execute_chitragupt_command(
     )
     saved_keys = await extract_and_store_memories_from_text(
         session,
+        profile_id=owner_profile_id,
         text=text,
         trip_id=trip.id if trip else None,
         source=source,
     )
-    recalled = await recall_relevant_memories(session, query=text, limit=8)
-    past_bookings = await get_past_bookings_context(session, limit=8)
-    behavior = await get_behavior_summary(session, limit=20)
-    full_knowledge = await build_full_trip_knowledge_context(session, query=text, trip=trip, run=run)
+    recalled = await recall_relevant_memories(session, profile_id=owner_profile_id, query=text, limit=8)
+    past_bookings = await get_past_bookings_context(
+        session, profile_id=owner_profile_id, authorized_trip_ids=auth_trip_ids, limit=8
+    )
+    behavior = await get_behavior_summary(session, profile_id=owner_profile_id, limit=20)
+    full_knowledge = await build_full_trip_knowledge_context(
+        session, query=text, profile_id=owner_profile_id, trip=trip, run=run
+    )
 
     await record_intent_signal(
         session,
+        profile_id=owner_profile_id,
         intent=thinking_decision.task_type,
         text_preview=text,
         emotion_label=emotion.label,
@@ -749,6 +762,7 @@ async def execute_chitragupt_command(
 
     await record_behavior_event(
         session,
+        profile_id=owner_profile_id,
         event_type="command",
         session_id=cg_session.id,
         trip_id=trip.id if trip else None,

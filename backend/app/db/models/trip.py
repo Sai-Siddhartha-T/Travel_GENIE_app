@@ -22,6 +22,7 @@ class Trip(Base):
         ForeignKey("users.id", name="fk_trips_user_id"),
         nullable=False,
     )
+    owner_profile_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     workflow_id: Mapped[UUID] = mapped_column(
         Uuid,
         ForeignKey(

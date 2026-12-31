@@ -104,6 +104,7 @@ class ActivityProgress(Base):
     )
     itinerary_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     day: Mapped[int] = mapped_column(Integer, nullable=False)
+    visit_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     place_id: Mapped[str] = mapped_column(String(128), nullable=False)
     place_name: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_STARTED")

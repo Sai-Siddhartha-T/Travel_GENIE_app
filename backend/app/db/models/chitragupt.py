@@ -28,6 +28,7 @@ class ChitraguptSession(Base):
         ForeignKey("trips.id", ondelete="SET NULL"),
         nullable=True,
     )
+    owner_profile_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     conversation_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("conversations.id", ondelete="SET NULL"),

@@ -348,9 +348,17 @@ def test_chitragupt_memory_crud_and_cosine_recall() -> None:
     assert cosine_similarity(v1, v2) > cosine_similarity(v1, v3)
 
     with TestClient(app) as client:
+        sess = client.post(
+            "/api/chitragupt/sessions",
+            json={"language_code": "en", "current_page": "/"},
+        )
+        assert sess.status_code == 200, sess.text
+        sess_headers = {"X-Chitragupt-Session-Token": sess.json()["session_access_token"]}
+
         key = f"test_pref_{uuid4().hex[:6]}"
         cr = client.post(
             "/api/chitragupt/memory",
+            headers=sess_headers,
             json={
                 "memory_type": "food_habit",
                 "memory_key": key,
@@ -360,14 +368,18 @@ def test_chitragupt_memory_crud_and_cosine_recall() -> None:
         assert cr.status_code == 200, cr.text
         mem_id = cr.json()["id"]
 
-        ls = client.get("/api/chitragupt/memory", params={"query": "vegetarian cafe coffee", "limit": 10})
+        ls = client.get(
+            "/api/chitragupt/memory",
+            headers=sess_headers,
+            params={"query": "vegetarian cafe coffee", "limit": 10},
+        )
         assert ls.status_code == 200, ls.text
         data = ls.json()
         assert any(m["id"] == mem_id for m in data["memories"])
         assert "behavior" in data
         assert "past_bookings" in data
 
-        dl = client.delete(f"/api/chitragupt/memory/{mem_id}")
+        dl = client.delete(f"/api/chitragupt/memory/{mem_id}", headers=sess_headers)
         assert dl.status_code == 200
         assert dl.json()["deleted"] is True
 

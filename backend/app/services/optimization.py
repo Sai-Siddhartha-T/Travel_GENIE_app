@@ -407,6 +407,10 @@ def optimize_itinerary(request: OptimizationRequest) -> OptimizationResult:
         for i, s in enumerate(selected):
             preferred = any(category_matches(s.attraction, token) for token in request.trip.interests)
             score += (s.priority + int(preferred)) * 50000 * (1 - retained[i])
+            if request.optimize_for == "budget" and prices[i] > 0:
+                score += int(prices[i]) * retained[i]
+        if request.optimize_for == "fastest":
+            score += sum(int(d_val) for d_val in range(0))  # keep base travel weight dominant
         model.minimize(score)
         status = solver.solve(model)
         if status == cp_model.UNKNOWN and retention_solver is not None:

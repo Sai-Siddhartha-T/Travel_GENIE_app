@@ -233,13 +233,24 @@ async def create_chitragupt_session(
         conv = await session.scalar(select(Conversation).where(Conversation.trip_id == trip.id))
         conv_id = conv.id if conv else None
 
+    new_session_id = uuid4()
+    if trip is not None:
+        owner_profile_id = trip.owner_profile_id or f"trip:{trip.id}"
+        if not trip.owner_profile_id:
+            trip.owner_profile_id = owner_profile_id
+    else:
+        owner_profile_id = f"guest:{new_session_id}"
+    auth_trip_ids = [trip.id] if trip is not None else None
+
     query_hint = f"{origin or ''} {destination or ''} {trip.destination if trip else ''}".strip() or "travel preferences"
-    recalled_memories = await recall_relevant_memories(session, query=query_hint, limit=6)
-    past_bookings = await get_past_bookings_context(session, limit=6)
-    behavior = await get_behavior_summary(session, limit=20)
+    recalled_memories = await recall_relevant_memories(session, profile_id=owner_profile_id, query=query_hint, limit=6)
+    past_bookings = await get_past_bookings_context(session, profile_id=owner_profile_id, authorized_trip_ids=auth_trip_ids, limit=6)
+    behavior = await get_behavior_summary(session, profile_id=owner_profile_id, limit=20)
     knowledge_block = ""
     try:
-        kctx = await build_full_trip_knowledge_context(session, query=query_hint, trip=trip, run=run)
+        kctx = await build_full_trip_knowledge_context(
+            session, query=query_hint, profile_id=owner_profile_id, trip=trip, run=run
+        )
         knowledge_block = format_knowledge_block(kctx)
     except Exception:
         knowledge_block = ""
@@ -283,8 +294,9 @@ async def create_chitragupt_session(
             degraded_reason = f"Voice connection unavailable ({str(exc)[:140]}); text mode remains active."
 
     cg_session = ChitraguptSession(
-        id=uuid4(),
+        id=new_session_id,
         trip_id=trip.id if trip else None,
+        owner_profile_id=owner_profile_id,
         conversation_id=conv_id,
         interaction_id=interaction_id,
         model=settings.gemini_live_model,

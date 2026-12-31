@@ -60,6 +60,7 @@ class OptimizationRequest(BaseModel):
     return_to_hotel_on_checkout: bool = True
     preferred_day_start: Minute = 510
     preferred_day_end: Minute = 1170
+    optimize_for: Literal["balanced", "budget", "fastest"] = "balanced"
     cost_inputs: TripCostInputs | None = None
 
     @model_validator(mode="after")

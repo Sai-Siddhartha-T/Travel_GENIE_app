@@ -52,7 +52,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 async def upsert_user_memory(
     session: AsyncSession,
     *,
-    profile_id: str = "default",
+    profile_id: str,
     memory_type: str,
     memory_key: str,
     content: str,
@@ -60,6 +60,9 @@ async def upsert_user_memory(
     trip_id: UUID | None = None,
     confidence: float = 0.9,
 ) -> ChitraguptUserMemory:
+    if not profile_id or not profile_id.strip():
+        raise ValueError("profile_id is required for isolated user memory storage")
+    clean_profile = profile_id.strip()[:120]
     clean_key = re.sub(r"[^a-z0-9_:-]+", "_", memory_key.strip().lower())[:120] or f"mem_{uuid4().hex[:8]}"
     clean_content = content.strip()[:800]
     emb = compute_semantic_embedding(f"{memory_type} {clean_key} {clean_content}")
@@ -68,7 +71,7 @@ async def upsert_user_memory(
         pg_insert(ChitraguptUserMemory)
         .values(
             id=uuid4(),
-            profile_id=profile_id,
+            profile_id=clean_profile,
             trip_id=trip_id,
             memory_type=memory_type,
             memory_key=clean_key,
@@ -102,14 +105,16 @@ async def upsert_user_memory(
 async def recall_relevant_memories(
     session: AsyncSession,
     *,
-    profile_id: str = "default",
+    profile_id: str,
     query: str = "",
     limit: int = 8,
 ) -> list[dict[str, Any]]:
+    if not profile_id or not profile_id.strip():
+        return []
     rows = (
         await session.scalars(
             select(ChitraguptUserMemory)
-            .where(ChitraguptUserMemory.profile_id == profile_id)
+            .where(ChitraguptUserMemory.profile_id == profile_id.strip())
             .order_by(desc(ChitraguptUserMemory.updated_at))
             .limit(60)
         )
@@ -146,10 +151,12 @@ async def delete_user_memory(
     session: AsyncSession,
     *,
     memory_id: UUID,
-    profile_id: str = "default",
+    profile_id: str,
 ) -> bool:
+    if not profile_id or not profile_id.strip():
+        return False
     row = await session.get(ChitraguptUserMemory, memory_id)
-    if row is None or row.profile_id != profile_id:
+    if row is None or row.profile_id != profile_id.strip():
         return False
     await session.delete(row)
     await session.flush()
@@ -160,16 +167,18 @@ async def record_behavior_event(
     session: AsyncSession,
     *,
     event_type: str,
-    profile_id: str = "default",
+    profile_id: str,
     session_id: UUID | None = None,
     trip_id: UUID | None = None,
     emotion_label: str | None = None,
     urgency_level: str | None = None,
     payload: dict[str, Any] | None = None,
 ) -> None:
+    if not profile_id or not profile_id.strip():
+        raise ValueError("profile_id is required for isolated behavior events")
     ev = ChitraguptBehaviorEvent(
         id=uuid4(),
-        profile_id=profile_id,
+        profile_id=profile_id.strip()[:120],
         session_id=session_id,
         trip_id=trip_id,
         event_type=event_type,
@@ -186,7 +195,7 @@ async def extract_and_store_memories_from_text(
     session: AsyncSession,
     *,
     text: str,
-    profile_id: str = "default",
+    profile_id: str,
     trip_id: UUID | None = None,
     source: str = "text",
 ) -> list[str]:
@@ -257,8 +266,14 @@ async def extract_and_store_memories_from_text(
     return saved_keys
 
 
-def _fetch_catalog_bookings_sync(limit: int = 10) -> list[dict[str, Any]]:
-    """Read issued tickets & passenger forms from the separate travel_genie_catalog DB."""
+def _fetch_catalog_bookings_sync(
+    *,
+    trip_ids: list[str],
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Read issued tickets & passenger forms strictly scoped to authorized trip_ids."""
+    if not trip_ids:
+        return []
     secret_url = settings.catalog_database_url
     raw_url = secret_url.get_secret_value().strip() if secret_url else ""
     if not raw_url:
@@ -275,10 +290,11 @@ def _fetch_catalog_bookings_sync(limit: int = 10) -> list[dict[str, Any]]:
                        t.razorpay_payment_id, t.created_at
                 FROM booking_passenger_forms f
                 LEFT JOIN booking_tickets t ON t.form_id = f.id
+                WHERE f.trip_id::text = ANY(%s)
                 ORDER BY f.updated_at DESC
                 LIMIT %s
                 """,
-                (limit,),
+                (trip_ids, limit),
             )
             rows = cur.fetchall()
             return [
@@ -305,23 +321,47 @@ def _fetch_catalog_bookings_sync(limit: int = 10) -> list[dict[str, Any]]:
 async def get_past_bookings_context(
     session: AsyncSession,
     *,
+    profile_id: str,
+    authorized_trip_ids: list[UUID] | None = None,
     limit: int = 10,
 ) -> dict[str, Any]:
-    """Aggregate past trips, booking proposals/records, and issued catalog tickets."""
+    """Aggregate past trips, booking proposals/records & catalog tickets strictly scoped to owner profile."""
+    if not profile_id or not profile_id.strip():
+        return {"past_trips": [], "booking_proposals": [], "confirmed_records": [], "catalog_tickets": []}
+    clean_profile = profile_id.strip()
+    if authorized_trip_ids:
+        trip_filter = (Trip.owner_profile_id == clean_profile) | (Trip.id.in_(authorized_trip_ids))
+    else:
+        trip_filter = Trip.owner_profile_id == clean_profile
     past_trips = (
-        await session.scalars(select(Trip).order_by(desc(Trip.created_at)).limit(limit))
+        await session.scalars(select(Trip).where(trip_filter).order_by(desc(Trip.created_at)).limit(limit))
     ).all()
+    owned_ids = [t.id for t in past_trips]
+    if not owned_ids:
+        return {"past_trips": [], "booking_proposals": [], "confirmed_records": [], "catalog_tickets": []}
+
     proposals = (
         await session.scalars(
-            select(BookingProposal).order_by(desc(BookingProposal.created_at)).limit(limit)
+            select(BookingProposal)
+            .where(BookingProposal.trip_id.in_(owned_ids))
+            .order_by(desc(BookingProposal.created_at))
+            .limit(limit)
         )
     ).all()
+    prop_ids = [p.id for p in proposals]
     records = (
-        await session.scalars(
-            select(BookingRecord).order_by(desc(BookingRecord.created_at)).limit(limit)
-        )
-    ).all()
-    catalog_tickets = _fetch_catalog_bookings_sync(limit=limit)
+        (
+            await session.scalars(
+                select(BookingRecord)
+                .where(BookingRecord.booking_proposal_id.in_(prop_ids))
+                .order_by(desc(BookingRecord.created_at))
+                .limit(limit)
+            )
+        ).all()
+        if prop_ids
+        else []
+    )
+    catalog_tickets = _fetch_catalog_bookings_sync(trip_ids=[str(i) for i in owned_ids], limit=limit)
     return {
         "past_trips": [
             {
@@ -360,13 +400,15 @@ async def get_past_bookings_context(
 async def get_behavior_summary(
     session: AsyncSession,
     *,
-    profile_id: str = "default",
+    profile_id: str,
     limit: int = 20,
 ) -> dict[str, Any]:
+    if not profile_id or not profile_id.strip():
+        return {"total_recent_events": 0, "emotion_distribution": {}, "frequent_tools": []}
     rows = (
         await session.scalars(
             select(ChitraguptBehaviorEvent)
-            .where(ChitraguptBehaviorEvent.profile_id == profile_id)
+            .where(ChitraguptBehaviorEvent.profile_id == profile_id.strip())
             .order_by(desc(ChitraguptBehaviorEvent.created_at))
             .limit(limit)
         )
@@ -391,11 +433,11 @@ async def record_intent_signal(
     *,
     intent: str,
     text_preview: str,
+    profile_id: str,
     emotion_label: str | None = None,
     urgency_level: str | None = None,
     session_id: UUID | None = None,
     trip_id: UUID | None = None,
-    profile_id: str = "default",
 ) -> None:
     """Persist user intent & behavioral signal so Chitragupt learns habits continuously."""
     await record_behavior_event(
@@ -413,13 +455,22 @@ async def record_intent_signal(
 async def compute_user_habit_profile(
     session: AsyncSession,
     *,
-    profile_id: str = "default",
+    profile_id: str,
+    authorized_trip_ids: list[UUID] | None = None,
 ) -> dict[str, Any]:
-    """Synthesize durable user habits, preferred modes, average budget, intents & emotion profile."""
+    """Synthesize durable user habits, preferred modes, average budget, intents & emotion profile strictly for profile_id."""
+    if not profile_id or not profile_id.strip():
+        return {
+            "total_past_trips": 0, "total_memories": 0, "total_events_analyzed": 0,
+            "avg_budget_inr": None, "frequent_destinations": [], "preferred_mode": "flexible",
+            "diet_habits": [], "transport_habits": [], "dislikes": [], "top_intents": [],
+            "frequent_tools": [], "dominant_emotion": "neutral",
+        }
+    clean_profile = profile_id.strip()
     memories = (
         await session.scalars(
             select(ChitraguptUserMemory)
-            .where(ChitraguptUserMemory.profile_id == profile_id)
+            .where(ChitraguptUserMemory.profile_id == clean_profile)
             .order_by(desc(ChitraguptUserMemory.updated_at))
             .limit(40)
         )
@@ -427,13 +478,17 @@ async def compute_user_habit_profile(
     events = (
         await session.scalars(
             select(ChitraguptBehaviorEvent)
-            .where(ChitraguptBehaviorEvent.profile_id == profile_id)
+            .where(ChitraguptBehaviorEvent.profile_id == clean_profile)
             .order_by(desc(ChitraguptBehaviorEvent.created_at))
             .limit(80)
         )
     ).all()
+    if authorized_trip_ids:
+        trip_filter = (Trip.owner_profile_id == clean_profile) | (Trip.id.in_(authorized_trip_ids))
+    else:
+        trip_filter = Trip.owner_profile_id == clean_profile
     past_trips = (
-        await session.scalars(select(Trip).order_by(desc(Trip.created_at)).limit(25))
+        await session.scalars(select(Trip).where(trip_filter).order_by(desc(Trip.created_at)).limit(25))
     ).all()
 
     dest_counts: dict[str, int] = {}

@@ -138,9 +138,19 @@ export async function executeChitraguptCommand(
   });
 }
 
-export async function getChitraguptMemory(query = "", limit = 20): Promise<ChitraguptMemorySnapshot> {
-  const qs = new URLSearchParams({ query, limit: String(limit) }).toString();
-  return apiFetch<ChitraguptMemorySnapshot>(`/api/chitragupt/memory?${qs}`);
+export async function getChitraguptMemory(
+  query = "",
+  limit = 20,
+  opts?: { sessionToken?: string | null; tripId?: string | null }
+): Promise<ChitraguptMemorySnapshot> {
+  const params = new URLSearchParams({ query, limit: String(limit) });
+  if (opts?.tripId) params.set("trip_id", opts.tripId);
+  const headers: Record<string, string> = {};
+  if (opts?.sessionToken) headers["X-Chitragupt-Session-Token"] = opts.sessionToken;
+  return apiFetch<ChitraguptMemorySnapshot>(`/api/chitragupt/memory?${params.toString()}`, {
+    tripId: opts?.tripId ?? undefined,
+    headers,
+  });
 }
 
 export interface ChitraguptStreamCallbacks {

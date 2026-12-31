@@ -105,6 +105,7 @@ jobs:
             tests/test_thinking_level_selector.py \
             tests/test_chitragupt.py \
             tests/test_chitragupt_screen_control.py \
+            tests/test_production_hardening_p0_p1.py \
             tests/test_razorpay_payments.py \
             -vv --tb=short
 

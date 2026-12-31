@@ -31,7 +31,7 @@ class Route(BaseModel):
     distance_meters: int | None = Field(default=None, strict=True, ge=0)
     duration_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     route_status: Literal["available", "unavailable", "provider_error"]
-    source: Literal["google_routes", "openrouteservice", "mock_fixture"]
+    source: Literal["google_routes", "openrouteservice", "haversine_city_estimate", "mock_fixture"]
     retrieved_at: AwareDatetime
     error_code: str | None = None
     geometry: list[list[float]] | None = None

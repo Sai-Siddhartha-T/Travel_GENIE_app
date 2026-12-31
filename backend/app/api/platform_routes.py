@@ -94,7 +94,7 @@ async def list_destinations(
 async def get_destination_parity() -> DestinationParitySummary:
     from pathlib import Path
 
-    from app.db.catalog_seed_data import CITY_FOOD_CURATED
+    from app.db.catalog_seed_data import CITY_FOOD_CURATED, HOTEL_TIER_SPECS
     from app.tools.attraction_data import CITY_FAMOUS_ATTRACTIONS
 
     reg = validate_destination_registry()
@@ -102,11 +102,10 @@ async def get_destination_parity() -> DestinationParitySummary:
     food_keys = {k.casefold() for k in CITY_FOOD_CURATED}
     attr_keys = {k.casefold() for k in CITY_FAMOUS_ATTRACTIONS}
     hero_root = Path(__file__).resolve().parents[3] / "frontend" / "src" / "assets" / "cities"
-    live_configured = bool(
-        prov.get("google_maps_api_key_configured")
-        or prov.get("serpapi_api_key_configured")
-        or prov.get("ors_api_key_configured")
-    )
+    has_gmaps = bool(prov.get("google_maps_api_key_configured"))
+    has_serp = bool(prov.get("serpapi_api_key_configured"))
+    has_ors = bool(prov.get("ors_api_key_configured"))
+    has_catalog_hotels = bool(HOTEL_TIER_SPECS)
 
     dests = []
     counts = {
@@ -115,13 +114,36 @@ async def get_destination_parity() -> DestinationParitySummary:
         "has_curated_food_catalog": 0,
         "has_local_hero_image": 0,
         "supports_live_providers": 0,
+        "attractions_live": 0,
+        "attractions_curated": 0,
+        "hotels_catalog": 0,
+        "routing_live": 0,
+        "routing_estimated": 0,
+        "transport_catalog": 0,
+        "transport_estimated": 0,
     }
+    major_airport_hubs = {
+        "pune", "hyderabad", "chennai", "goa", "kolkata", "bengaluru", "mumbai",
+        "delhi", "ahmedabad", "jaipur", "kochi", "lucknow", "indore", "bhopal",
+        "nagpur", "surat", "vadodara", "thiruvananthapuram", "kozhikode",
+        "madurai", "coimbatore", "visakhapatnam", "bhubaneswar", "srinagar",
+        "amritsar", "varanasi", "udaipur", "leh", "jodhpur", "dehradun",
+    }
+
     for d in FIFTY_DESTINATIONS:
         candidates = {d.id.casefold(), d.name.casefold(), *(a.casefold() for a in d.aliases)}
         has_landmarks = len(d.landmarks) > 0
         has_ext_attr = bool(candidates & attr_keys)
         has_food = bool(candidates & food_keys)
         has_hero = (hero_root / d.id / "hero.webp").exists() or (hero_root / d.id / "hero.jpg").exists()
+
+        # Finding 11 (P1): Honest per-destination, per-capability coverage matrix
+        # (never broadcast a single global API-key flag as verified live coverage for every city!).
+        attr_cap = "live" if ((has_gmaps or has_serp) and d.id in major_airport_hubs) else "curated"
+        hotel_cap = "catalog" if has_catalog_hotels else "unavailable"
+        route_cap = "live" if ((has_ors or has_gmaps) and d.destination_type in ("city", "coastal_region", "town")) else "estimated"
+        transport_cap = "catalog" if (d.is_original_twenty or d.id in major_airport_hubs) else "estimated"
+        dest_has_live = attr_cap == "live" or route_cap == "live"
 
         if has_landmarks:
             counts["has_curated_landmarks"] += 1
@@ -131,8 +153,13 @@ async def get_destination_parity() -> DestinationParitySummary:
             counts["has_curated_food_catalog"] += 1
         if has_hero:
             counts["has_local_hero_image"] += 1
-        if live_configured:
+        if dest_has_live:
             counts["supports_live_providers"] += 1
+        counts[f"attractions_{attr_cap}"] += 1
+        if hotel_cap == "catalog":
+            counts["hotels_catalog"] += 1
+        counts[f"routing_{route_cap}"] += 1
+        counts[f"transport_{transport_cap}"] += 1
 
         dests.append(
             {
@@ -151,10 +178,16 @@ async def get_destination_parity() -> DestinationParitySummary:
                 "supports_multi_destination": True,
                 "supports_live_replanning": True,
                 "supports_chitragupt": True,
-                "supports_live_providers": live_configured,
-                "live_google_maps_key": bool(prov.get("google_maps_api_key_configured")),
-                "live_serpapi_key": bool(prov.get("serpapi_api_key_configured")),
-                "live_ors_key": bool(prov.get("ors_api_key_configured")),
+                "supports_live_providers": dest_has_live,
+                "coverage_matrix": {
+                    "attractions": attr_cap,
+                    "hotels": hotel_cap,
+                    "routing": route_cap,
+                    "transport": transport_cap,
+                },
+                "live_google_maps_key": has_gmaps,
+                "live_serpapi_key": has_serp,
+                "live_ors_key": has_ors,
             }
         )
     return DestinationParitySummary(
@@ -201,12 +234,51 @@ async def put_trip_destinations(
     trip_id: UUID,
     payload: UpdateDestinationsRequest,
     request: Request,
-) -> dict:
+    preview_only: bool = Query(default=False),
+):
+    from fastapi.responses import JSONResponse
+    from app.db.models.booking import BookingProposal
+    from app.db.models.trip_extensions import ActivityProgress
+
     async with async_session_factory() as session, session.begin():
         trip = await session.get(Trip, trip_id)
         if trip is None:
             raise AppError("trip_not_found", "Trip not found", 404)
         _require_trip_access(request, trip)
+
+        # Finding 3 (P0): Never allow PUT /destinations to silently bypass preview + booking-conflict
+        # + approval checks on an active trip or a trip with authorized/confirmed bookings!
+        has_active_progress = bool(
+            await session.scalar(
+                select(ActivityProgress.id).where(
+                    ActivityProgress.trip_id == trip.id,
+                    ActivityProgress.status.in_(("COMPLETED", "IN_PROGRESS")),
+                ).limit(1)
+            )
+        )
+        has_bookings = bool(
+            await session.scalar(
+                select(BookingProposal.id).where(
+                    BookingProposal.trip_id == trip.id,
+                    BookingProposal.status.in_(("authorized", "executing", "confirmed")),
+                ).limit(1)
+            )
+        )
+        if preview_only or has_active_progress or has_bookings:
+            try:
+                preview = await preview_trip_replan(
+                    session,
+                    trip,
+                    ReplanPreviewRequest(
+                        scope="remaining_destinations",
+                        instruction=f"Update destinations: {' -> '.join(s.destination for s in payload.destinations)}",
+                        remaining_budget_inr=payload.total_budget,
+                    ),
+                )
+                return JSONResponse(status_code=202, content=preview)
+            except ValueError as exc:
+                raise AppError("invalid_destination_update", str(exc), 400) from exc
+
         try:
             return await update_multi_destination_stops(session, trip, payload)
         except ValueError as exc:

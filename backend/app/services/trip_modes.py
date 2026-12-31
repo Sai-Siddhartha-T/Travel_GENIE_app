@@ -206,8 +206,10 @@ def _build_local_day_schedule(
         dur = int(stop.get("visit_duration_minutes") or 75)
         arr = datetime.combine(day_date, time(hh, mm))
         dep = arr + timedelta(minutes=dur)
+        stable_visit_id = f"{dest.id}:{stop['place_id']}:d{day_number}:i{i}"
         visits.append(
             {
+                "visit_id": stable_visit_id,
                 "day": day_number,
                 "slot": slot_label,
                 "place_id": f"{stop['place_id']}-d{day_number}",
@@ -372,7 +374,7 @@ def _optimize_with_ortools(
                     distance_meters=int(round(km * 1000)),
                     duration_seconds=round(secs, 1),
                     route_status="available",
-                    source="mock_fixture",
+                    source="haversine_city_estimate",
                     retrieved_at=now,
                 )
             )
@@ -411,12 +413,14 @@ def _optimize_with_ortools(
                 for v_idx, sv in enumerate(d_obj.visits):
                     meta = stop_meta.get(sv.place_id, {})
                     slot_label = "Morning" if sv.arrival.hour < 12 else ("Afternoon" if sv.arrival.hour < 16 else "Evening")
+                    base_pid = str(meta.get("place_id", sv.place_id))
                     out_visits.append(
                         {
+                            "visit_id": f"{dest.id}:{base_pid}:d{g_day}:i{v_idx}",
                             "day": g_day,
                             "slot": slot_label,
                             "place_id": sv.place_id,
-                            "base_place_id": meta.get("place_id", sv.place_id),
+                            "base_place_id": base_pid,
                             "name": sv.name,
                             "category": str(meta.get("category") or "Sightseeing"),
                             "destination_id": dest.id,
@@ -716,6 +720,7 @@ async def _persist_proposal_and_progress(
                 trip_id=trip.id,
                 itinerary_version=version,
                 day=int(v["day"]),
+                visit_id=str(v["visit_id"])[:128] if v.get("visit_id") else None,
                 place_id=str(v["place_id"])[:128],
                 place_name=str(v.get("name") or v["place_id"])[:255],
                 status=str(v.get("status") or "NOT_STARTED"),
@@ -894,6 +899,67 @@ async def create_within_city_trip(
     }
 
 
+def _compute_multi_city_budget_ledger(
+    dest_items: list[dict[str, Any]],
+    legs: list[dict[str, Any]],
+    total_budget: float,
+) -> dict[str, Any]:
+    """Compute honest budget summary & ledger with nights=max(0, stay_days-1) and unknown fares=None."""
+    known_leg_fares: list[int] = []
+    unknown_legs = 0
+    for leg in legs:
+        raw_fare = leg.get("total_fare_inr")
+        if raw_fare is None:
+            unknown_legs += 1
+        else:
+            known_leg_fares.append(int(raw_fare))
+
+    intercity_known_sum: int | None = sum(known_leg_fares) if (known_leg_fares or not legs) else None
+    hotel_total = sum(
+        int((d.get("hotel") or {}).get("nightly_inr") or 0) * max(0, int(d.get("hotel_nights", max(0, int(d["stay_days"]) - 1))))
+        for d in dest_items
+    )
+    has_live_hotel = any(bool((d.get("hotel") or {}).get("is_live_quote")) for d in dest_items)
+    has_live_leg = any(bool(l.get("is_live_quote")) for l in legs)
+    allocated_sum = round(sum(float(d["allocated_budget_inr"]) for d in dest_items), 2)
+    known_committed = hotel_total + (sum(known_leg_fares) if known_leg_fares else 0)
+    remaining_for_rest = max(0.0, total_budget - known_committed)
+    local_transport_est = round(remaining_for_rest * 0.20, 2)
+    food_est = round(remaining_for_rest * 0.40, 2)
+    attractions_est = round(remaining_for_rest * 0.20, 2)
+    contingency_est = round(max(0.0, remaining_for_rest - local_transport_est - food_est - attractions_est), 2)
+
+    return {
+        "total_budget_inr": round(total_budget, 2),
+        "allocated_sum_inr": allocated_sum,
+        "estimated_intercity_inr": intercity_known_sum if unknown_legs == 0 else None,
+        "known_intercity_subtotal_inr": sum(known_leg_fares) if known_leg_fares else 0,
+        "unknown_fare_legs_count": unknown_legs,
+        "estimated_hotel_inr": hotel_total,
+        "budget_completeness": "partial" if unknown_legs > 0 else "complete",
+        "budget_ledger": [
+            {
+                "category": "hotels",
+                "amount_inr": hotel_total,
+                "verification": "live_quote" if has_live_hotel else "catalog_estimate",
+            },
+            {
+                "category": "intercity_transport",
+                "amount_inr": intercity_known_sum if unknown_legs == 0 else None,
+                "verification": (
+                    "unknown"
+                    if unknown_legs > 0
+                    else ("live_quote" if has_live_leg else "catalog_estimate")
+                ),
+            },
+            {"category": "local_transport", "amount_inr": local_transport_est, "verification": "estimate"},
+            {"category": "attractions", "amount_inr": attractions_est, "verification": "estimate"},
+            {"category": "food", "amount_inr": food_est, "verification": "estimate"},
+            {"category": "contingency", "amount_inr": contingency_est, "verification": "user_defined"},
+        ],
+    }
+
+
 def _assemble_multi_destination_plan(
     stops: list[DestinationStopInput],
     *,
@@ -901,10 +967,18 @@ def _assemble_multi_destination_plan(
     travellers: int,
     total_budget: float,
     interests: list[str],
+    starting_day_number: int = 1,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], date]:
     """Build strictly sequential N-leg plan: Destination N-1 is ALWAYS origin of Destination N."""
     if len(stops) > settings.max_multi_destinations:
         raise ValueError(f"At most {settings.max_multi_destinations} destinations are allowed per journey.")
+
+    # Finding 9C (P1): Reject explicit destination budget allocations that exceed total_budget!
+    explicit_sum = sum(float(s.allocated_budget) for s in stops if s.allocated_budget is not None)
+    if explicit_sum > total_budget + 0.01:
+        raise ValueError(
+            f"Explicit destination budgets (₹{explicit_sum:,.0f}) exceed total trip budget (₹{total_budget:,.0f})."
+        )
 
     resolved_specs: list[DestinationSpec] = []
     for st in stops:
@@ -914,17 +988,21 @@ def _assemble_multi_destination_plan(
         resolved_specs.append(sp)
 
     total_days = sum(max(1, int(s.stay_days)) for s in stops)
-    per_day_budget = total_budget / max(1, total_days)
+    unallocated_stops = [s for s in stops if s.allocated_budget is None]
+    unallocated_days = sum(max(1, int(s.stay_days)) for s in unallocated_stops)
+    remaining_budget_pool = max(0.0, total_budget - explicit_sum)
+    per_day_budget = remaining_budget_pool / max(1, unallocated_days) if unallocated_days > 0 else 0.0
 
     cursor_date = start_date
     dest_items: list[dict[str, Any]] = []
     legs: list[dict[str, Any]] = []
     visits: list[dict[str, Any]] = []
     routes: list[dict[str, Any]] = []
-    global_day = 1
+    global_day = starting_day_number
 
     for idx, (st, sp) in enumerate(zip(stops, resolved_specs)):
         stay_days = max(1, int(st.stay_days))
+        hotel_nights = max(0, stay_days - 1)  # Finding 9A: 2 calendar days = 1 hotel night!
         arr_date = cursor_date
         dep_date = arr_date + timedelta(days=stay_days - 1)
         alloc = round(float(st.allocated_budget) if st.allocated_budget is not None else per_day_budget * stay_days, 2)
@@ -944,7 +1022,7 @@ def _assemble_multi_destination_plan(
             leg_in["travel_date"] = arr_date.isoformat()
             legs.append(leg_in)
 
-        max_nightly = max(1000, int((alloc * 0.4) / max(1, stay_days - 1 or 1)))
+        max_nightly = max(1000, int((alloc * 0.4) / max(1, hotel_nights or 1)))
         hotel_info = _safe_catalog_hotel(sp, max_nightly_inr=max_nightly)
         food_picks = _safe_food_picks(sp)
 
@@ -974,7 +1052,10 @@ def _assemble_multi_destination_plan(
                 "longitude": sp.longitude,
                 "arrival_date": arr_date.isoformat(),
                 "departure_date": dep_date.isoformat(),
+                "check_in_date": arr_date.isoformat(),
+                "check_out_date": dep_date.isoformat(),
                 "stay_days": stay_days,
+                "hotel_nights": hotel_nights,
                 "allocated_budget_inr": alloc,
                 "transport_from_name": from_name,
                 "transport_mode_in": leg_in.get("selected_mode") if leg_in else None,
@@ -983,7 +1064,7 @@ def _assemble_multi_destination_plan(
                 "food_highlights": food_picks,
                 "local_stops": local_names,
                 "optimizer_status": seg_opt,
-                "check_in_out_note": f"Check-in ~14:00 on {arr_date.isoformat()} • Check-out ~11:00 on {dep_date.isoformat()}",
+                "check_in_out_note": f"Check-in ~14:00 on {arr_date.isoformat()} • Check-out ~11:00 on {dep_date.isoformat()} ({hotel_nights} night(s))",
                 "transfer_buffer_minutes": 90 if idx > 0 else 0,
             }
         )
@@ -1062,8 +1143,8 @@ async def create_multi_destination_trip(
         for d in dest_items
     ]
 
-    intercity_cost = sum(int(leg.get("total_fare_inr") or 0) for leg in legs)
-    hotel_cost = sum(int((d["hotel"] or {}).get("nightly_inr") or 0) * max(1, d["stay_days"]) for d in dest_items)
+    budget_summary = _compute_multi_city_budget_ledger(dest_items, legs, req.total_budget)
+    route_sources = {str(r.get("source") or "haversine_city_estimate") for r in routes}
 
     proposal = {
         "trip_mode": "multi_destination",
@@ -1074,15 +1155,15 @@ async def create_multi_destination_trip(
         "intercity_legs": legs,
         "visits": visits,
         "routes": routes,
+        "route_provenance": sorted(route_sources) if route_sources else ["none"],
         "hotel": first_dest["hotel"],
         "total_days": total_days,
-        "budget_summary": {
-            "total_budget_inr": round(req.total_budget, 2),
-            "allocated_sum_inr": round(sum(d["allocated_budget_inr"] for d in dest_items), 2),
-            "estimated_intercity_inr": intercity_cost,
-            "estimated_hotel_inr": hotel_cost,
-        },
-        "warnings": [],
+        "budget_summary": budget_summary,
+        "warnings": (
+            [f"{budget_summary['unknown_fare_legs_count']} intercity leg(s) lack verified fares — total intercity cost is marked unknown."]
+            if budget_summary["unknown_fare_legs_count"] > 0
+            else []
+        ),
     }
     digest = await _persist_proposal_and_progress(
         session,
@@ -1201,6 +1282,8 @@ async def update_multi_destination_stops(
         )
         for d in dest_items
     ]
+    upd_budget_summary = _compute_multi_city_budget_ledger(dest_items, legs, total_budget)
+    upd_route_sources = {str(r.get("source") or "haversine_city_estimate") for r in routes}
     proposal = {
         "trip_mode": trip.trip_mode,
         "origin": trip.origin,
@@ -1210,15 +1293,15 @@ async def update_multi_destination_stops(
         "intercity_legs": legs,
         "visits": visits,
         "routes": routes,
+        "route_provenance": sorted(upd_route_sources) if upd_route_sources else ["none"],
         "hotel": dest_items[0]["hotel"],
         "total_days": total_days,
-        "budget_summary": {
-            "total_budget_inr": round(total_budget, 2),
-            "allocated_sum_inr": round(sum(d["allocated_budget_inr"] for d in dest_items), 2),
-            "estimated_intercity_inr": sum(int(leg.get("total_fare_inr") or 0) for leg in legs),
-            "estimated_hotel_inr": sum(int((d["hotel"] or {}).get("nightly_inr") or 0) * max(1, d["stay_days"]) for d in dest_items),
-        },
-        "warnings": [],
+        "budget_summary": upd_budget_summary,
+        "warnings": (
+            [f"{upd_budget_summary['unknown_fare_legs_count']} intercity leg(s) lack verified fares — total intercity cost is marked unknown."]
+            if upd_budget_summary["unknown_fare_legs_count"] > 0
+            else []
+        ),
     }
     digest = await _persist_proposal_and_progress(
         session,

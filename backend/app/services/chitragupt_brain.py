@@ -229,14 +229,16 @@ async def build_full_trip_knowledge_context(
     session: AsyncSession,
     *,
     query: str,
+    profile_id: str,
     trip: Trip | None,
     run: WorkflowRun | None = None,
 ) -> dict[str, Any]:
-    """Assemble complete context: live itinerary + route insights + past plans + user habits + memories."""
+    """Assemble complete context strictly scoped to profile_id + authorized trip."""
+    auth_ids = [trip.id] if trip is not None else None
     route_insights = await extract_trip_route_insights(session, trip, run)
-    past = await get_past_bookings_context(session, limit=8)
-    memories = await recall_relevant_memories(session, query=query, limit=8)
-    habits = await compute_user_habit_profile(session)
+    past = await get_past_bookings_context(session, profile_id=profile_id, authorized_trip_ids=auth_ids, limit=8)
+    memories = await recall_relevant_memories(session, profile_id=profile_id, query=query, limit=8)
+    habits = await compute_user_habit_profile(session, profile_id=profile_id, authorized_trip_ids=auth_ids)
     return {
         "route_insights": route_insights,
         "past_bookings": past,

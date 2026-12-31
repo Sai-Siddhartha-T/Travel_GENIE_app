@@ -102,8 +102,14 @@ from app.workflows.runtime import WorkflowRuntime
 
 logger = logging.getLogger("travel_genie.chitragupt.tools")
 
-_SENSITIVE_ARG_KEYS = frozenset(
-    {"id_number", "card_number", "cvv", "pan", "password", "secret", "token", "api_key"}
+import re as _re
+
+_SENSITIVE_ARG_KEY_RE = _re.compile(
+    r"(id_?number|aadhaar|passport|pan\b|phone|mobile|contact_?number|email|"
+    r"full_?name|first_?name|last_?name|address|dob|date_?of_?birth|"
+    r"card_?number|cvv|cvc|expiry|upi|account_?number|ifsc|password|secret|"
+    r"token|api_?key|authorization|bearer|otp|razorpay_?signature)",
+    _re.IGNORECASE,
 )
 
 
@@ -111,16 +117,25 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _sanitize_value(val: Any) -> Any:
+    if isinstance(val, dict):
+        return {
+            str(k): (
+                "[REDACTED]"
+                if _SENSITIVE_ARG_KEY_RE.search(str(k))
+                else _sanitize_value(v)
+            )
+            for k, v in val.items()
+        }
+    if isinstance(val, (list, tuple)):
+        return [_sanitize_value(item) for item in val]
+    return val
+
+
 def _sanitize_args(args: dict[str, Any]) -> dict[str, Any]:
-    sanitized: dict[str, Any] = {}
-    for k, v in args.items():
-        if k.lower() in _SENSITIVE_ARG_KEYS:
-            sanitized[k] = "[REDACTED]"
-        elif isinstance(v, dict):
-            sanitized[k] = _sanitize_args(v)
-        else:
-            sanitized[k] = v
-    return sanitized
+    if not isinstance(args, dict):
+        return {}
+    return _sanitize_value(args)
 
 
 def _hash_token(token: str) -> str:
@@ -819,9 +834,11 @@ async def _h_initiate_payment(
 
 
 async def _h_get_past_bookings(
-    _args: EmptyArgs, session: AsyncSession, _trip: Trip | None, _rt: WorkflowRuntime | None, _sess: ChitraguptSession
+    _args: EmptyArgs, session: AsyncSession, trip: Trip | None, _rt: WorkflowRuntime | None, sess: ChitraguptSession
 ):
-    data = await get_past_bookings_context(session, limit=10)
+    profile = sess.owner_profile_id or (trip.owner_profile_id if trip and trip.owner_profile_id else f"guest:{sess.id}")
+    auth_ids = [trip.id] if trip is not None else None
+    data = await get_past_bookings_context(session, profile_id=profile, authorized_trip_ids=auth_ids, limit=10)
     total = (
         len(data["past_trips"])
         + len(data["booking_proposals"])
@@ -835,10 +852,12 @@ async def _h_get_past_bookings(
 
 
 async def _h_save_user_memory(
-    args: SaveMemoryArgs, session: AsyncSession, trip: Trip | None, _rt: WorkflowRuntime | None, _sess: ChitraguptSession
+    args: SaveMemoryArgs, session: AsyncSession, trip: Trip | None, _rt: WorkflowRuntime | None, sess: ChitraguptSession
 ):
+    profile = sess.owner_profile_id or (trip.owner_profile_id if trip and trip.owner_profile_id else f"guest:{sess.id}")
     row = await upsert_user_memory(
         session,
+        profile_id=profile,
         memory_type=args.memory_type,
         memory_key=args.memory_key,
         content=args.content,
@@ -853,9 +872,10 @@ async def _h_save_user_memory(
 
 
 async def _h_recall_user_memories(
-    args: RecallMemoryArgs, session: AsyncSession, _trip: Trip | None, _rt: WorkflowRuntime | None, _sess: ChitraguptSession
+    args: RecallMemoryArgs, session: AsyncSession, trip: Trip | None, _rt: WorkflowRuntime | None, sess: ChitraguptSession
 ):
-    items = await recall_relevant_memories(session, query=args.query, limit=args.limit)
+    profile = sess.owner_profile_id or (trip.owner_profile_id if trip and trip.owner_profile_id else f"guest:{sess.id}")
+    items = await recall_relevant_memories(session, profile_id=profile, query=args.query, limit=args.limit)
     return (
         {"count": len(items), "memories": items},
         ChitraguptUIAction(type="none"),
@@ -2322,8 +2342,12 @@ async def _execute_chitragupt_tool_inner(
         if confirmed_audit:
             audit.confirmation_status = "confirmed"
             audit.confirmation_token_hash = None  # single-use token consumed
+        profile_id = cg_session.owner_profile_id or (
+            trip.owner_profile_id if trip and trip.owner_profile_id else f"guest:{cg_session.id}"
+        )
         await record_behavior_event(
             session,
+            profile_id=profile_id,
             event_type="tool_call",
             session_id=cg_session.id,
             trip_id=trip.id if trip else None,
@@ -2343,6 +2367,9 @@ async def _execute_chitragupt_tool_inner(
         audit.execution_status = "failed"
         audit.error_code = getattr(exc, "code", "tool_error")
         audit.result_summary = str(exc)[:300]
+        if confirmed_audit:
+            audit.confirmation_status = "consumed_failed"
+            audit.confirmation_token_hash = None
         audit.duration_ms = int((time.perf_counter() - started) * 1000)
         await session.flush()
         return ChitraguptToolExecuteResponse(
@@ -2357,6 +2384,9 @@ async def _execute_chitragupt_tool_inner(
         audit.execution_status = "failed"
         audit.error_code = "internal_error"
         audit.result_summary = str(exc)[:300]
+        if confirmed_audit:
+            audit.confirmation_status = "consumed_failed"
+            audit.confirmation_token_hash = None
         audit.duration_ms = int((time.perf_counter() - started) * 1000)
         await session.flush()
         return ChitraguptToolExecuteResponse(
