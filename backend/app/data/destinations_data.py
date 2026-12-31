@@ -9,9 +9,9 @@ _ST_HP = "Himachal Pradesh"
 _ST_UP = "Uttar Pradesh"
 
 
-def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[Any, ...]:
-    def _lm(name: str, cat: str, lat: float, lng: float, rating: float, mins: int) -> LandmarkSpec:
-        return LandmarkSpec(
+def build_fifty_destinations(destination_spec: Any, landmark_spec: Any) -> tuple[Any, ...]:
+    def _lm(name: str, cat: str, lat: float, lng: float, rating: float, mins: int) -> Any:
+        return landmark_spec(
             name=name,
             category=cat,
             latitude=lat,
@@ -33,9 +33,9 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
     }
 
 
-    FIFTY_DESTINATIONS: tuple[DestinationSpec, ...] = (
+    fifty_destinations: tuple[Any, ...] = (
         # ---------------- EXISTING 20 DESTINATIONS ----------------
-        DestinationSpec(
+        destination_spec(
             id="pune", name="Pune", state="Maharashtra", region="West", airport_code="PNQ",
             latitude=18.5204, longitude=73.8567, planning_radius_km=40,
             aliases=("poona",), categories=("Heritage", "Culture", "Food", "Nature"),
@@ -52,7 +52,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Lal Mahal", "heritage", 18.5186, 73.8567, 4.4, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="hyderabad", name="Hyderabad", state="Telangana", region="South", airport_code="HYD",
             latitude=17.3850, longitude=78.4867, planning_radius_km=40,
             aliases=("hyd", "cyberabad", "secunderabad"), categories=("Heritage", "Food", "Culture"),
@@ -69,7 +69,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Chowmahalla Palace", "heritage", 17.3578, 78.4717, 4.6, 75),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="chennai", name="Chennai", state=_ST_TN, region="South", airport_code="MAA",
             latitude=13.0827, longitude=80.2707, planning_radius_km=35,
             aliases=("madras",), categories=("Heritage", "Beaches", "Culture", "Spiritual"),
@@ -86,7 +86,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Elliot's Beach", "beach", 12.9999, 80.2722, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="goa", name="Goa", state="Goa", region="West", airport_code="GOI",
             destination_type="coastal_region", default_hub_name="Panaji",
             latitude=15.4909, longitude=73.8278, planning_radius_km=60,
@@ -105,7 +105,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Dona Paula Viewpoint", "viewpoint", 15.4561, 73.8025, 4.4, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="kolkata", name="Kolkata", state="West Bengal", region="East", airport_code="CCU",
             latitude=22.5726, longitude=88.3639, planning_radius_km=35,
             aliases=("calcutta",), categories=("Culture", "Heritage", "Food", "Spiritual"),
@@ -122,7 +122,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Prinsep Ghat", "viewpoint", 22.5582, 88.3324, 4.6, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="bengaluru", name="Bengaluru", state="Karnataka", region="South", airport_code="BLR",
             latitude=12.9716, longitude=77.5946, planning_radius_km=40,
             aliases=("bangalore", "blr"), categories=("Nature", "Food", "Culture", "Heritage"),
@@ -139,7 +139,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Bannerghatta Biological Park", "nature", 12.8007, 77.5777, 4.4, 120),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="mumbai", name="Mumbai", state="Maharashtra", region="West", airport_code="BOM",
             latitude=19.0760, longitude=72.8777, planning_radius_km=45,
             aliases=("bombay", "bom"), categories=("Culture", "Heritage", "Food", "Beaches"),
@@ -156,7 +156,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Haji Ali Dargah", "culture", 18.9827, 72.8089, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="delhi", name="Delhi", state="Delhi NCR", region="North", airport_code="DEL",
             latitude=28.6139, longitude=77.2090, planning_radius_km=45,
             aliases=("new delhi", "del", "ncr"), categories=("Heritage", "Culture", "Food", "Spiritual"),
@@ -173,7 +173,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Akshardham Temple", "temple", 28.6127, 77.2773, 4.8, 120),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="manali", name="Manali", state=_ST_HP, region="North", airport_code="KUU",
             destination_type="hill_station", latitude=32.2396, longitude=77.1887, planning_radius_km=35,
             aliases=("old manali", "solang"), categories=("Mountains", "Adventure", "Nature"),
@@ -190,7 +190,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Old Manali Village", "culture", 32.2533, 77.1820, 4.5, 75),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="ahmedabad", name="Ahmedabad", state="Gujarat", region="West", airport_code="AMD",
             latitude=23.0225, longitude=72.5714, planning_radius_km=35,
             aliases=("amd", "amdavad"), categories=("Heritage", "Culture", "Food"),
@@ -207,7 +207,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Calico Museum of Textiles", "museum", 23.0558, 72.5920, 4.6, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="jaipur", name="Jaipur", state="Rajasthan", region="North", airport_code="JAI",
             latitude=26.9124, longitude=75.7873, planning_radius_km=40,
             aliases=("pink city", "jai"), categories=("Heritage", "Culture", "Food"),
@@ -224,7 +224,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Jal Mahal", "lake", 26.9535, 75.8462, 4.5, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="mysore", name="Mysuru", state="Karnataka", region="South", airport_code="MYQ",
             latitude=12.2958, longitude=76.6394, planning_radius_km=30,
             aliases=("mysore", "mysuru"), categories=("Heritage", "Culture", "Nature"),
@@ -241,7 +241,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Karanji Lake", "lake", 12.3042, 76.6731, 4.5, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="pondicherry", name="Pondicherry", state="Puducherry", region="South", airport_code="PNY",
             destination_type="coastal_region", latitude=11.9416, longitude=79.8083, planning_radius_km=25,
             aliases=("puducherry", "pondy", "white town"), categories=("Beaches", "Culture", "Food", "Spiritual"),
@@ -258,7 +258,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Basilica of the Sacred Heart", "heritage", 11.9261, 79.8295, 4.6, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="agra", name="Agra", state=_ST_UP, region="North", airport_code="AGR",
             latitude=27.1767, longitude=78.0081, planning_radius_km=30,
             aliases=("agr", "taj city"), categories=("Heritage", "Culture"),
@@ -275,7 +275,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Jama Masjid Agra", "heritage", 27.1818, 78.0156, 4.5, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="varanasi", name="Varanasi", state=_ST_UP, region="North", airport_code="VNS",
             latitude=25.3176, longitude=82.9739, planning_radius_km=30,
             aliases=("banaras", "benares", "kashi", "vns"), categories=("Spiritual", "Culture", "Heritage"),
@@ -292,7 +292,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Tulsi Manas Mandir", "temple", 25.2869, 82.9991, 4.7, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="udaipur", name="Udaipur", state="Rajasthan", region="North", airport_code="UDR",
             latitude=24.5854, longitude=73.7125, planning_radius_km=30,
             aliases=("city of lakes", "udr"), categories=("Heritage", "Culture", "Nature"),
@@ -311,7 +311,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Jagdish Temple", "temple", 24.5798, 73.6835, 4.7, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="kochi", name="Kochi", state="Kerala", region="South", airport_code="COK",
             latitude=9.9312, longitude=76.2673, planning_radius_km=35,
             aliases=("cochin", "fort kochi", "ernakulam", "cok"), categories=("Culture", "Heritage", "Food", "Beaches"),
@@ -328,7 +328,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Cherai Beach", "beach", 10.1416, 76.1783, 4.5, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="srinagar", name="Srinagar", state="Jammu & Kashmir", region="North", airport_code="SXR",
             latitude=34.0837, longitude=74.7973, planning_radius_km=40,
             aliases=("dal lake", "sxr"), categories=("Nature", "Mountains", "Culture", "Heritage"),
@@ -345,7 +345,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Pari Mahal", "heritage", 34.0815, 74.8758, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="shimla", name="Shimla", state=_ST_HP, region="North", airport_code="SLV",
             destination_type="hill_station", latitude=31.1048, longitude=77.1734, planning_radius_km=35,
             aliases=("slv",), categories=("Mountains", "Heritage", "Nature"),
@@ -362,7 +362,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Green Valley", "viewpoint", 31.1056, 77.2391, 4.5, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="amritsar", name="Amritsar", state="Punjab", region="North", airport_code="ATQ",
             latitude=31.6340, longitude=74.8723, planning_radius_km=40,
             aliases=("atq", "golden temple"), categories=("Spiritual", "Heritage", "Food", "Culture"),
@@ -381,7 +381,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
         ),
 
         # ---------------- 30 ADDITIONAL DESTINATIONS ----------------
-        DestinationSpec(
+        destination_spec(
             id="jodhpur", name="Jodhpur", state="Rajasthan", region="North", airport_code="JDH",
             latitude=26.2389, longitude=73.0243, planning_radius_km=35,
             aliases=("blue city", "jdh", "sun city"), categories=("Heritage", "Culture", "Food"),
@@ -397,7 +397,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Clock Tower & Sardar Market", "culture", 26.2951, 73.0239, 4.5, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="jaisalmer", name="Jaisalmer", state="Rajasthan", region="North", airport_code="JSA",
             destination_type="town", latitude=26.9157, longitude=70.9083, planning_radius_km=50,
             aliases=("golden city", "jsa", "sam dunes"), categories=("Heritage", "Adventure", "Culture"),
@@ -412,7 +412,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Gadisar Lake", "lake", 26.9062, 70.9225, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="rishikesh", name="Rishikesh", state="Uttarakhand", region="North", airport_code="DED",
             destination_type="town", latitude=30.0869, longitude=78.2676, planning_radius_km=30,
             aliases=("yoga capital",), categories=("Spiritual", "Adventure", "Nature"),
@@ -428,7 +428,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Ram Jhula", "viewpoint", 30.1235, 78.3144, 4.6, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="dehradun", name="Dehradun", state="Uttarakhand", region="North", airport_code="DED",
             latitude=30.3165, longitude=78.0322, planning_radius_km=35,
             aliases=("ded", "doon valley"), categories=("Nature", "Mountains", "Culture"),
@@ -443,7 +443,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Mindrolling Monastery", "spiritual", 30.2623, 77.9990, 4.7, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="dharamshala", name="Dharamshala", state=_ST_HP, region="North", airport_code="DHM",
             destination_type="hill_station", default_hub_name="McLeod Ganj",
             latitude=32.2190, longitude=76.3234, planning_radius_km=35,
@@ -459,7 +459,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Dal Lake Dharamshala", "lake", 32.2484, 76.3105, 4.4, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="leh", name="Leh", state="Ladakh", region="North", airport_code="IXL",
             destination_type="region", latitude=34.1526, longitude=77.5771, planning_radius_km=90,
             aliases=("ladakh", "ixl", "leh ladakh"), categories=("Mountains", "Adventure", "Spiritual", "Nature"),
@@ -474,7 +474,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Hall of Fame Museum", "museum", 34.1394, 77.5471, 4.8, 75),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="lucknow", name="Lucknow", state=_ST_UP, region="North", airport_code="LKO",
             latitude=26.8467, longitude=80.9462, planning_radius_km=35,
             aliases=("lko", "city of nawabs"), categories=("Heritage", "Food", "Culture"),
@@ -489,7 +489,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Hazratganj Market", "culture", 26.8505, 80.9467, 4.5, 75),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="ayodhya", name="Ayodhya", state=_ST_UP, region="North", airport_code="AYJ",
             destination_type="town", latitude=26.7922, longitude=82.1998, planning_radius_km=25,
             aliases=("ayj", "faizabad"), categories=("Spiritual", "Heritage", "Culture"),
@@ -504,7 +504,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Kanak Bhawan", "temple", 26.7976, 82.1994, 4.8, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="prayagraj", name="Prayagraj", state=_ST_UP, region="North", airport_code="IXD",
             latitude=25.4358, longitude=81.8463, planning_radius_km=30,
             aliases=("allahabad", "prayag", "ixd"), categories=("Spiritual", "Heritage", "Culture"),
@@ -519,7 +519,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Chandrashekhar Azad Park", "park", 25.4519, 81.8434, 4.5, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="indore", name="Indore", state="Madhya Pradesh", region="Central", airport_code="IDR",
             latitude=22.7196, longitude=75.8577, planning_radius_km=35,
             aliases=("idr",), categories=("Food", "Heritage", "Culture"),
@@ -534,7 +534,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Chappan Dukan", "food", 22.7244, 75.8839, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="bhopal", name="Bhopal", state="Madhya Pradesh", region="Central", airport_code="BHO",
             latitude=23.2599, longitude=77.4126, planning_radius_km=40,
             aliases=("bho", "city of lakes mp"), categories=("Heritage", "Nature", "Culture"),
@@ -549,7 +549,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Taj-ul-Masajid", "heritage", 23.2623, 77.3921, 4.7, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="nagpur", name="Nagpur", state="Maharashtra", region="Central", airport_code="NAG",
             latitude=21.1458, longitude=79.0882, planning_radius_km=40,
             aliases=("nag", "orange city"), categories=("Spiritual", "Nature", "Culture"),
@@ -564,7 +564,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Zero Mile Stone", "heritage", 21.1498, 79.0806, 4.3, 30),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="nashik", name="Nashik", state="Maharashtra", region="West", airport_code="ISK",
             latitude=19.9975, longitude=73.7898, planning_radius_km=40,
             aliases=("isk", "nasik", "wine capital"), categories=("Spiritual", "Food", "Nature", "Heritage"),
@@ -579,7 +579,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Pandavleni Caves", "heritage", 19.9410, 73.7495, 4.6, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="chhatrapati-sambhajinagar", name="Chhatrapati Sambhajinagar", state="Maharashtra", region="West", airport_code="IXU",
             latitude=19.8762, longitude=75.3433, planning_radius_km=60,
             aliases=("aurangabad", "sambhajinagar", "ixu", "ellora"), categories=("Heritage", "Culture"),
@@ -594,7 +594,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Panchakki", "heritage", 19.8889, 75.3168, 4.4, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="surat", name="Surat", state="Gujarat", region="West", airport_code="STV",
             latitude=21.1702, longitude=72.8311, planning_radius_km=35,
             aliases=("stv", "diamond city"), categories=("Food", "Beaches", "Culture", "Heritage"),
@@ -609,7 +609,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Gopi Talav", "lake", 21.1869, 72.8286, 4.5, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="vadodara", name="Vadodara", state="Gujarat", region="West", airport_code="BDQ",
             latitude=22.3072, longitude=73.1812, planning_radius_km=35,
             aliases=("baroda", "bdq"), categories=("Heritage", "Culture", "Nature"),
@@ -624,7 +624,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Sursagar Lake", "lake", 22.3008, 73.2044, 4.4, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="munnar", name="Munnar", state="Kerala", region="South", airport_code="COK",
             destination_type="hill_station", default_hub_name="Munnar Town",
             latitude=10.0889, longitude=77.0595, planning_radius_km=35,
@@ -640,7 +640,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Top Station Viewpoint", "viewpoint", 10.1256, 77.2450, 4.7, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="alappuzha", name="Alappuzha", state="Kerala", region="South", airport_code="COK",
             destination_type="coastal_region", latitude=9.4981, longitude=76.3388, planning_radius_km=30,
             aliases=("alleppey", "alappuzha backwaters"), categories=("Nature", "Beaches", "Culture", "Food"),
@@ -655,7 +655,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Revi Karunakaran Museum", "museum", 9.4959, 76.3270, 4.6, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="thiruvananthapuram", name="Thiruvananthapuram", state="Kerala", region="South", airport_code="TRV",
             latitude=8.5241, longitude=76.9366, planning_radius_km=35,
             aliases=("trivandrum", "trv", "kovalam"), categories=("Heritage", "Beaches", "Spiritual", "Culture"),
@@ -670,7 +670,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Poovar Island Estuary", "nature", 8.3168, 77.0691, 4.6, 120),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="kozhikode", name="Kozhikode", state="Kerala", region="South", airport_code="CCJ",
             latitude=11.2588, longitude=75.7804, planning_radius_km=35,
             aliases=("calicut", "ccj"), categories=("Food", "Beaches", "Heritage", "Culture"),
@@ -685,7 +685,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Beypore Beach & Dockyard", "heritage", 11.1642, 75.8023, 4.5, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="madurai", name="Madurai", state=_ST_TN, region="South", airport_code="IXM",
             latitude=9.9252, longitude=78.1198, planning_radius_km=30,
             aliases=("ixm", "temple city"), categories=("Spiritual", "Heritage", "Food", "Culture"),
@@ -700,7 +700,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Vandiyur Mariamman Teppakulam", "lake", 9.9114, 78.1483, 4.6, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="rameswaram", name="Rameswaram", state=_ST_TN, region="South", airport_code="IXM",
             destination_type="town", latitude=9.2876, longitude=79.3129, planning_radius_km=30,
             aliases=("rameshwaram", "pamban"), categories=("Spiritual", "Beaches", "Heritage"),
@@ -715,7 +715,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Dr. A.P.J. Abdul Kalam Memorial", "museum", 9.2932, 79.2829, 4.8, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="ooty", name="Ooty", state=_ST_TN, region="South", airport_code="CJB",
             destination_type="hill_station", latitude=11.4102, longitude=76.6950, planning_radius_km=30,
             aliases=("udhagamandalam", "nilgiris", "ootacamund"), categories=("Mountains", "Nature", "Culture"),
@@ -730,7 +730,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Nilgiri Mountain Railway", "heritage", 11.4063, 76.6968, 4.7, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="kodaikanal", name="Kodaikanal", state=_ST_TN, region="South", airport_code="IXM",
             destination_type="hill_station", latitude=10.2381, longitude=77.4892, planning_radius_km=25,
             aliases=("kodai",), categories=("Mountains", "Nature", "Adventure"),
@@ -745,7 +745,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Bryant Park", "garden", 10.2318, 77.4902, 4.4, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="coimbatore", name="Coimbatore", state=_ST_TN, region="South", airport_code="CJB",
             latitude=11.0168, longitude=76.9558, planning_radius_km=40,
             aliases=("cjb", "kovai"), categories=("Spiritual", "Nature", "Culture"),
@@ -760,7 +760,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("VOC Park & Zoo", "park", 11.0033, 76.9686, 4.3, 60),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="visakhapatnam", name="Visakhapatnam", state="Andhra Pradesh", region="South", airport_code="VTZ",
             latitude=17.6868, longitude=83.2185, planning_radius_km=45,
             aliases=("vizag", "vtz", "waltair"), categories=("Beaches", "Nature", "Heritage"),
@@ -775,7 +775,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Rushikonda Beach", "beach", 17.7825, 83.3851, 4.6, 90),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="bhubaneswar", name="Bhubaneswar", state="Odisha", region="East", airport_code="BBI",
             latitude=20.2961, longitude=85.8245, planning_radius_km=35,
             aliases=("bbi", "temple city of india"), categories=("Heritage", "Spiritual", "Culture"),
@@ -790,7 +790,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Mukteshwar Temple", "temple", 20.2427, 85.8404, 4.7, 45),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="puri", name="Puri", state="Odisha", region="East", airport_code="BBI",
             destination_type="coastal_region", latitude=19.8135, longitude=85.8312, planning_radius_km=35,
             aliases=("jagannath puri", "konark"), categories=("Spiritual", "Beaches", "Heritage"),
@@ -805,7 +805,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Chilika Lake Satapada", "nature", 19.6540, 85.4292, 4.6, 150),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="darjeeling", name="Darjeeling", state="West Bengal", region="East", airport_code="IXB",
             destination_type="hill_station", latitude=27.0410, longitude=88.2663, planning_radius_km=30,
             aliases=("ixb", "queen of hills east"), categories=("Mountains", "Nature", "Culture"),
@@ -821,7 +821,7 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
                 _lm("Happy Valley Tea Estate", "culture", 27.0468, 88.2557, 4.5, 75),
             ),
         ),
-        DestinationSpec(
+        destination_spec(
             id="gangtok", name="Gangtok", state="Sikkim", region="Northeast", airport_code="IXB",
             destination_type="hill_station", latitude=27.3389, longitude=88.6065, planning_radius_km=45,
             aliases=("sikkim", "pyg"), categories=("Mountains", "Nature", "Spiritual", "Adventure"),
@@ -839,4 +839,4 @@ def build_fifty_destinations(DestinationSpec: Any, LandmarkSpec: Any) -> tuple[A
     )
 
 
-    return FIFTY_DESTINATIONS
+    return fifty_destinations

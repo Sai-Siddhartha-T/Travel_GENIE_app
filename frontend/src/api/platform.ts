@@ -108,7 +108,7 @@ export async function createMultiDestinationTrip(payload: {
 
 export interface TripProgressSnapshot {
   trip_id: string;
-  trip_mode: "within_city" | "multi_destination" | "city_to_city" | string;
+  trip_mode: "within_city" | "multi_destination" | "city_to_city" | (string & {});
   origin: string | null;
   destination: string;
   departure_date: string;

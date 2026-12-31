@@ -101,10 +101,25 @@ def to_generate_content_thinking_level(level: str | None) -> str:
     return normalize_thinking_level(level).upper()
 
 
+_LOW_BUDGET_RES = (
+    re.compile(r"\b(?:under|below|max|within)[ \t]*₹[ \t]*([0-9,]+)\b"),
+    re.compile(r"\b(?:under|below|max|within)[ \t]+([0-9,]+)\b"),
+)
+
+
+def _has_low_budget_phrase(lower: str) -> bool:
+    for rx in _LOW_BUDGET_RES:
+        for m in rx.finditer(lower):
+            digits = m.group(1).replace(",", "")
+            if digits.isdigit() and 500 <= int(digits) <= 2999:
+                return True
+    return False
+
+
 def _detect_conflicts(lower: str) -> list[str]:
     conflicts: list[str] = []
     if any(w in lower for w in ("luxury", "5 star", "5-star", "five star")) and (
-        re.search(r"(?:under|below|max|within)(?:[ \t]*₹[ \t]*|[ \t]+)(?:[1-2],?\d{3}|[5-9]\d{2})\b", lower)
+        _has_low_budget_phrase(lower)
         or "super cheap" in lower
         or "dirt cheap" in lower
         or "tiny budget" in lower
@@ -312,6 +327,41 @@ def _classify_low_turn(lower: str) -> ThinkingLevelDecision | None:
     return None
 
 
+def _canonical_city_token(city: str) -> str:
+    if city == "bangalore":
+        return "bengaluru"
+    if city == "mysore":
+        return "mysuru"
+    return city
+
+
+def _extract_turn_context(
+    lower: str,
+    history: list[dict[str, Any]] | None,
+    plan_draft: dict[str, Any] | None,
+) -> tuple[set[str], list[str], int, str, bool, bool]:
+    cities = {
+        _canonical_city_token(c)
+        for c in _KNOWN_CITIES
+        if re.search(rf"\b{re.escape(c)}\b", lower)
+    }
+    conflicts = _detect_conflicts(lower)
+    constraint_count = _count_constraints(lower)
+    recent_text = " ".join(str(h.get("text") or h.get("content") or "").lower() for h in list(history or [])[-6:])
+    draft_active = bool(plan_draft and (plan_draft.get("origin") or plan_draft.get("destination")))
+    draft_has_missing = bool(plan_draft and plan_draft.get("missing_fields"))
+    return cities, conflicts, constraint_count, recent_text, draft_active, draft_has_missing
+
+
+_TASK_KEYWORDS: tuple[str, ...] = (
+    "trip", "itinerary", "flight", "train", "bus", "cab", "ola", "hotel", "stay",
+    "cafe", "restaurant", "food", "attraction", "place", "budget", "cost", "book",
+    "pay", "approve", "day ", "swap", "move", "remove", "add ", "compare", "plan",
+    "launch", "cheaper", "expensive", "remember", "memory", "past", "ticket", "pnr",
+    "destination", "where", "find", "search", "show", "open", "route", "optimi",
+)
+
+
 def select_thinking_level(
     text: str,
     *,
@@ -324,7 +374,6 @@ def select_thinking_level(
     if not settings.chitragupt_auto_thinking:
         lvl = normalize_thinking_level(settings.chitragupt_default_thinking_level)
         return _decision(lvl, 0.5, "configured_default", False, "Automatic thinking selection disabled via CHITRAGUPT_AUTO_THINKING=false", 1.0)
-
     if explicit_override:
         lvl = normalize_thinking_level(explicit_override)
         return _decision(
@@ -333,52 +382,29 @@ def select_thinking_level(
         )
 
     lower = (text or "").strip().lower().rstrip("!.?,;:")
-    words = lower.split()
-    cities_mentioned = {
-        "bengaluru" if c == "bangalore" else ("mysuru" if c == "mysore" else c)
-        for c in _KNOWN_CITIES
-        if re.search(rf"\b{re.escape(c)}\b", lower)
-    }
-    conflicts = _detect_conflicts(lower)
-    constraint_count = _count_constraints(lower)
-    recent_text = " ".join(str(h.get("text") or h.get("content") or "").lower() for h in list(history or [])[-6:])
-    draft_active = bool(plan_draft and (plan_draft.get("origin") or plan_draft.get("destination")))
-    draft_has_missing = bool(plan_draft and plan_draft.get("missing_fields"))
-
-    high = _classify_high_complexity(lower, cities_mentioned, conflicts, constraint_count)
-    if high is not None:
-        return high
-
-    has_task_keyword = any(
-        w in lower
-        for w in (
-            "trip", "itinerary", "flight", "train", "bus", "cab", "ola", "hotel", "stay",
-            "cafe", "restaurant", "food", "attraction", "place", "budget", "cost", "book",
-            "pay", "approve", "day ", "swap", "move", "remove", "add ", "compare", "plan",
-            "launch", "cheaper", "expensive", "remember", "memory", "past", "ticket", "pnr",
-            "destination", "where", "find", "search", "show", "open", "route", "optimi",
-        )
+    cities, conflicts, constraint_count, recent_text, draft_active, draft_has_missing = _extract_turn_context(
+        lower, history, plan_draft
     )
-    minimal = _classify_minimal_turn(
-        lower, words,
-        has_task_keyword=has_task_keyword, draft_active=draft_active,
-        draft_has_missing=draft_has_missing, has_active_trip=has_active_trip,
+    has_task_keyword = any(w in lower for w in _TASK_KEYWORDS)
+
+    candidates = (
+        _classify_high_complexity(lower, cities, conflicts, constraint_count),
+        _classify_minimal_turn(
+            lower, lower.split(),
+            has_task_keyword=has_task_keyword, draft_active=draft_active,
+            draft_has_missing=draft_has_missing, has_active_trip=has_active_trip,
+        ),
+        (
+            _classify_active_followup(lower, recent_text, draft_has_missing=draft_has_missing)
+            if (not has_task_keyword and (has_active_trip or draft_active))
+            else None
+        ),
+        _classify_medium_turn(lower, constraint_count, has_active_trip=has_active_trip),
+        _classify_low_turn(lower),
     )
-    if minimal is not None:
-        return minimal
-
-    if not has_task_keyword and (has_active_trip or draft_active):
-        followup = _classify_active_followup(lower, recent_text, draft_has_missing=draft_has_missing)
-        if followup is not None:
-            return followup
-
-    medium = _classify_medium_turn(lower, constraint_count, has_active_trip=has_active_trip)
-    if medium is not None:
-        return medium
-
-    low = _classify_low_turn(lower)
-    if low is not None:
-        return low
+    for decision in candidates:
+        if decision is not None:
+            return decision
 
     fallback_lvl = normalize_thinking_level(settings.chitragupt_default_thinking_level, fallback="medium")
     return _decision(

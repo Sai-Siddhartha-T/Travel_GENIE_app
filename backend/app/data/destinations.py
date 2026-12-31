@@ -73,6 +73,29 @@ for _d in FIFTY_DESTINATIONS:
         _ALIAS_INDEX[_a.casefold()] = _d.id
 
 
+_AIRPORT_HUB_IDS: frozenset[str] = frozenset({
+    "pune", "hyderabad", "chennai", "goa", "kolkata", "bengaluru", "mumbai",
+    "delhi", "jaipur", "kochi", "udaipur", "varanasi", "agra", "amritsar",
+    "ahmedabad", "jodhpur", "srinagar", "shimla", "lucknow", "indore", "bhopal",
+    "nagpur", "surat", "vadodara", "thiruvananthapuram", "kozhikode", "madurai",
+    "coimbatore", "visakhapatnam", "bhubaneswar", "leh", "jaisalmer", "dharamshala",
+})
+
+
+def _resolve_by_airport_code(q: str) -> DestinationSpec | None:
+    for d in FIFTY_DESTINATIONS:
+        if d.airport_code.casefold() == q and d.id in _AIRPORT_HUB_IDS:
+            return d
+    return None
+
+
+def _matches_destination_substring(d: DestinationSpec, q: str) -> bool:
+    name_cf = d.name.casefold()
+    if q in name_cf or name_cf in q:
+        return True
+    return any(len(a) >= 4 and (q in a.casefold() or a.casefold() in q) for a in d.aliases)
+
+
 def resolve_destination(raw: str | None) -> DestinationSpec | None:
     """Resolve any canonical ID, display name, airport code, or alias to its DestinationSpec."""
     if not raw:
@@ -82,16 +105,10 @@ def resolve_destination(raw: str | None) -> DestinationSpec | None:
         return None
     if q in _ALIAS_INDEX:
         return DESTINATIONS_BY_ID[_ALIAS_INDEX[q]]
-    for d in FIFTY_DESTINATIONS:
-        if d.airport_code.casefold() == q and d.id in ("pune", "hyderabad", "chennai", "goa", "kolkata", "bengaluru", "mumbai", "delhi", "jaipur", "kochi", "udaipur", "varanasi", "agra", "amritsar", "ahmedabad", "jodhpur", "srinagar", "shimla", "lucknow", "indore", "bhopal", "nagpur", "surat", "vadodara", "thiruvananthapuram", "kozhikode", "madurai", "coimbatore", "visakhapatnam", "bhubaneswar", "leh", "jaisalmer", "dharamshala"):
-            return d
-    for d in FIFTY_DESTINATIONS:
-        if q in d.name.casefold() or d.name.casefold() in q:
-            return d
-        for a in d.aliases:
-            if len(a) >= 4 and (q in a.casefold() or a.casefold() in q):
-                return d
-    return None
+    by_code = _resolve_by_airport_code(q)
+    if by_code is not None:
+        return by_code
+    return next((d for d in FIFTY_DESTINATIONS if _matches_destination_substring(d, q)), None)
 
 
 def resolve_destination_name(raw: str | None) -> str | None:

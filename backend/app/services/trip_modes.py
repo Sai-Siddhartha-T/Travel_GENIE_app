@@ -192,7 +192,7 @@ def _build_local_day_schedule(
             cur = route_order[-1]
             nxt = min(
                 remaining,
-                key=lambda x: haversine_km(cur["latitude"], cur["longitude"], x["latitude"], x["longitude"]),
+                key=lambda x, c=cur: haversine_km(c["latitude"], c["longitude"], x["latitude"], x["longitude"]),
             )
             route_order.append(nxt)
             remaining.remove(nxt)
@@ -256,55 +256,57 @@ def _build_local_day_schedule(
     return visits, routes
 
 
-def _optimize_with_ortools(
+def _selection_priority(is_pin: bool, category: str, interest_low: set[str]) -> int:
+    if is_pin:
+        return 10
+    if category.casefold() in interest_low:
+        return 6
+    return 3
+
+
+def _slot_label_for_hour(hour: int) -> str:
+    if hour < 12:
+        return "Morning"
+    if hour < 16:
+        return "Afternoon"
+    return "Evening"
+
+
+def _prepare_ortools_pool(
     dest: DestinationSpec,
     *,
-    start_date: date,
-    stay_days: int,
-    starting_day_number: int,
-    interests: list[str],
     pinned_names: list[str],
-    budget_inr: float,
-    travellers: int,
-    travel_mode: str = "DRIVE",
-    candidate_stops: list[dict[str, Any]] | None = None,
-    live_routes: dict[tuple[str, str], Route] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
-    """Run the existing deterministic OR-Tools CP-SAT solver for a destination segment.
-
-    Falls back to nearest-neighbor heuristic only if CP-SAT returns incomplete/infeasible.
-    """
+    candidate_stops: list[dict[str, Any]] | None,
+    interests: list[str],
+    stay_days: int,
+) -> list[dict[str, Any]]:
     pool = list(candidate_stops) if candidate_stops else get_landmarks_for_destination(dest.id)
     interest_low = {i.casefold() for i in interests}
     pinned_set = {p.strip().casefold() for p in pinned_names if p.strip()}
-
-    # Ensure custom pinned names exist in the pool
     known_low = {str(o["name"]).casefold() for o in pool}
     for pname in pinned_names:
         clean = pname.strip()
-        if clean and clean.casefold() not in known_low:
-            pool.insert(
-                0,
-                {
-                    "place_id": f"pinned-{dest.id}-{abs(hash(clean)) % 99999}",
-                    "name": clean,
-                    "category": "Pinned",
-                    "latitude": dest.latitude,
-                    "longitude": dest.longitude,
-                    "rating": 5.0,
-                    "opening_hours_status": "not_verified",
-                    "source": "user_provided",
-                    "visit_duration_minutes": 75,
-                    "city": dest.name,
-                    "destination_id": dest.id,
-                },
-            )
-            known_low.add(clean.casefold())
-
+        if not clean or clean.casefold() in known_low:
+            continue
+        pool.insert(
+            0,
+            {
+                "place_id": f"pinned-{dest.id}-{abs(hash(clean)) % 99999}",
+                "name": clean,
+                "category": "Pinned",
+                "latitude": dest.latitude,
+                "longitude": dest.longitude,
+                "rating": 5.0,
+                "opening_hours_status": "not_verified",
+                "source": "user_provided",
+                "visit_duration_minutes": 75,
+                "city": dest.name,
+                "destination_id": dest.id,
+            },
+        )
+        known_low.add(clean.casefold())
     if not pool:
-        return [], [], "no_candidates"
-
-    # Cap candidate pool to keep CP-SAT fast & well-balanced (3 stops/day target + spare options)
+        return []
     pool.sort(
         key=lambda x: (
             0 if str(x["name"]).casefold() in pinned_set else 1,
@@ -312,29 +314,37 @@ def _optimize_with_ortools(
             -float(x.get("rating") or 4.0),
         )
     )
-    selected_pool = pool[: min(len(pool), max(6, stay_days * 3))]
-    t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE", "TWO_WHEELER", "TRANSIT") else "DRIVE"
-    now = _utcnow()
+    return pool[: min(len(pool), max(6, stay_days * 3))]
 
-    # Build deduplicated Selections & pairwise Routes
+
+def _build_ortools_selections(
+    dest: DestinationSpec,
+    selected_pool: list[dict[str, Any]],
+    *,
+    starting_day_number: int,
+    interests: list[str],
+    pinned_names: list[str],
+) -> tuple[list[Selection], list[str], dict[str, dict[str, Any]]]:
+    interest_low = {i.casefold() for i in interests}
+    pinned_set = {p.strip().casefold() for p in pinned_names if p.strip()}
     selections: list[Selection] = []
     seen_ids: set[str] = set()
     mandated_ids: list[str] = []
     stop_meta: dict[str, dict[str, Any]] = {}
     for raw in selected_pool:
-        base_pid = str(raw["place_id"])
-        pid = f"{base_pid}-seg{starting_day_number}"
+        pid = f"{raw['place_id']}-seg{starting_day_number}"
         if pid in seen_ids:
             continue
         seen_ids.add(pid)
         is_pin = str(raw["name"]).casefold() in pinned_set
         dur = max(30, min(180, int(raw.get("visit_duration_minutes") or 75)))
+        category = str(raw.get("category") or "Sightseeing")
         attr = Attraction(
             place_id=pid,
             name=str(raw["name"]),
             latitude=float(raw["latitude"]),
             longitude=float(raw["longitude"]),
-            category=str(raw.get("category") or "Sightseeing"),
+            category=category,
             opening_hours_status="not_verified",
             source=str(raw.get("source") or "curated_city_catalog"),
             visit_duration_minutes=dur,
@@ -342,19 +352,29 @@ def _optimize_with_ortools(
             country="IN",
             rating=float(raw["rating"]) if raw.get("rating") is not None else None,
         )
-        sel = Selection(
-            attraction=attr,
-            confirmed_country="IN",
-            visit_minutes=dur,
-            admission_paise=0,
-            priority=10 if is_pin else (6 if str(raw.get("category") or "").casefold() in interest_low else 3),
-            pinned_day=1 if is_pin else None,
+        selections.append(
+            Selection(
+                attraction=attr,
+                confirmed_country="IN",
+                visit_minutes=dur,
+                admission_paise=0,
+                priority=_selection_priority(is_pin, category, interest_low),
+                pinned_day=1 if is_pin else None,
+            )
         )
-        selections.append(sel)
         stop_meta[pid] = {**raw, "is_pinned": is_pin}
         if is_pin:
             mandated_ids.append(pid)
+    return selections, mandated_ids, stop_meta
 
+
+def _build_pairwise_routes(
+    selections: list[Selection],
+    *,
+    travel_mode: str,
+    live_routes: dict[tuple[str, str], Route] | None,
+    now: datetime,
+) -> list[Route]:
     routes_in: list[Route] = []
     for a in selections:
         for b in selections:
@@ -370,7 +390,7 @@ def _optimize_with_ortools(
                 Route(
                     origin=Point(latitude=a.attraction.latitude, longitude=a.attraction.longitude),
                     destination=Point(latitude=b.attraction.latitude, longitude=b.attraction.longitude),
-                    travel_mode=t_mode,  # type: ignore[arg-type]
+                    travel_mode=travel_mode,  # type: ignore[arg-type]
                     distance_meters=int(round(km * 1000)),
                     duration_seconds=round(secs, 1),
                     route_status="available",
@@ -378,7 +398,150 @@ def _optimize_with_ortools(
                     retrieved_at=now,
                 )
             )
+    return routes_in
 
+
+def _serialize_day_visits(
+    dest: DestinationSpec,
+    d_obj: Any,
+    g_day: int,
+    stop_meta: dict[str, dict[str, Any]],
+    solver_optimality: str,
+) -> list[dict[str, Any]]:
+    visits: list[dict[str, Any]] = []
+    for v_idx, sv in enumerate(d_obj.visits):
+        meta = stop_meta.get(sv.place_id, {})
+        base_pid = str(meta.get("place_id", sv.place_id))
+        visits.append(
+            {
+                "visit_id": f"{dest.id}:{base_pid}:d{g_day}:i{v_idx}",
+                "day": g_day,
+                "slot": _slot_label_for_hour(sv.arrival.hour),
+                "place_id": sv.place_id,
+                "base_place_id": base_pid,
+                "name": sv.name,
+                "category": str(meta.get("category") or "Sightseeing"),
+                "destination_id": dest.id,
+                "destination_name": dest.name,
+                "latitude": float(meta.get("latitude") or dest.latitude),
+                "longitude": float(meta.get("longitude") or dest.longitude),
+                "arrival": sv.arrival.isoformat(),
+                "departure": sv.departure.isoformat(),
+                "start_time": sv.arrival.strftime("%H:%M"),
+                "end_time": sv.departure.strftime("%H:%M"),
+                "visit_minutes": int(sv.visit_minutes),
+                "duration_minutes": int(sv.visit_minutes),
+                "estimated_cost": "0",
+                "opening_hours_status": str(meta.get("opening_hours_status") or "not_verified"),
+                "source": str(meta.get("source") or "curated_city_catalog"),
+                "is_pinned": bool(meta.get("is_pinned")),
+                "status": "NOT_STARTED",
+                "optimizer": f"ortools_cpsat:{solver_optimality}",
+            }
+        )
+    return visits
+
+
+def _serialize_day_legs(d_obj: Any, g_day: int) -> list[dict[str, Any]]:
+    legs: list[dict[str, Any]] = []
+    for l_idx, leg in enumerate(d_obj.legs):
+        if l_idx + 1 >= len(d_obj.visits):
+            continue
+        orig_sv = d_obj.visits[l_idx]
+        dest_sv = d_obj.visits[l_idx + 1]
+        legs.append(
+            {
+                "day": g_day,
+                "origin_place_id": orig_sv.place_id,
+                "destination_place_id": dest_sv.place_id,
+                "origin": {"latitude": leg.origin.latitude, "longitude": leg.origin.longitude},
+                "destination": {"latitude": leg.destination.latitude, "longitude": leg.destination.longitude},
+                "distance_meters": int(leg.distance_meters or 0),
+                "distance_km": round(float(leg.distance_meters or 0) / 1000.0, 2),
+                "duration_seconds": int(round(float(leg.duration_seconds or 0))),
+                "duration_min": max(5, int(round(float(leg.duration_seconds or 0) / 60.0))),
+                "travel_mode": leg.travel_mode,
+                "route_status": leg.route_status,
+                "source": leg.source,
+                "geometry": leg.geometry,
+            }
+        )
+    return legs
+
+
+def _serialize_ortools_result(
+    dest: DestinationSpec,
+    res: Any,
+    *,
+    starting_day_number: int,
+    stop_meta: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    out_visits: list[dict[str, Any]] = []
+    out_routes: list[dict[str, Any]] = []
+    for d_obj in res.days:
+        g_day = starting_day_number + d_obj.day_number - 1
+        out_visits.extend(_serialize_day_visits(dest, d_obj, g_day, stop_meta, res.solver_optimality))
+        out_routes.extend(_serialize_day_legs(d_obj, g_day))
+    return out_visits, out_routes
+
+
+def _fallback_nearest_neighbor(
+    dest: DestinationSpec,
+    *,
+    start_date: date,
+    stay_days: int,
+    starting_day_number: int,
+    interests: list[str],
+    pinned_names: list[str],
+    travel_mode: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    fb_visits: list[dict[str, Any]] = []
+    fb_routes: list[dict[str, Any]] = []
+    for d in range(stay_days):
+        dv, dr = _build_local_day_schedule(
+            dest,
+            day_number=starting_day_number + d,
+            day_date=start_date + timedelta(days=d),
+            interests=interests,
+            pinned_names=pinned_names if d == 0 else [],
+            start_idx=d * 3,
+            travel_mode=travel_mode,
+        )
+        fb_visits.extend(dv)
+        fb_routes.extend(dr)
+    return fb_visits, fb_routes, "nearest_neighbor_fallback"
+
+
+def _optimize_with_ortools(
+    dest: DestinationSpec,
+    *,
+    start_date: date,
+    stay_days: int,
+    starting_day_number: int,
+    interests: list[str],
+    pinned_names: list[str],
+    budget_inr: float,
+    travellers: int,
+    travel_mode: str = "DRIVE",
+    candidate_stops: list[dict[str, Any]] | None = None,
+    live_routes: dict[tuple[str, str], Route] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Run the existing deterministic OR-Tools CP-SAT solver for a destination segment."""
+    selected_pool = _prepare_ortools_pool(
+        dest, pinned_names=pinned_names, candidate_stops=candidate_stops,
+        interests=interests, stay_days=stay_days,
+    )
+    if not selected_pool:
+        return [], [], "no_candidates"
+
+    t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE", "TWO_WHEELER", "TRANSIT") else "DRIVE"
+    selections, mandated_ids, stop_meta = _build_ortools_selections(
+        dest, selected_pool, starting_day_number=starting_day_number,
+        interests=interests, pinned_names=pinned_names,
+    )
+    routes_in = _build_pairwise_routes(
+        selections, travel_mode=t_mode, live_routes=live_routes, now=_utcnow(),
+    )
     end_date = start_date + timedelta(days=max(0, stay_days - 1))
     try:
         opt_req = OptimizationRequest(
@@ -406,82 +569,74 @@ def _optimize_with_ortools(
         )
         res = optimize_itinerary(opt_req)
         if res.solver_optimality in ("optimal", "feasible") and any(d.visits for d in res.days):
-            out_visits: list[dict[str, Any]] = []
-            out_routes: list[dict[str, Any]] = []
-            for d_obj in res.days:
-                g_day = starting_day_number + d_obj.day_number - 1
-                for v_idx, sv in enumerate(d_obj.visits):
-                    meta = stop_meta.get(sv.place_id, {})
-                    slot_label = "Morning" if sv.arrival.hour < 12 else ("Afternoon" if sv.arrival.hour < 16 else "Evening")
-                    base_pid = str(meta.get("place_id", sv.place_id))
-                    out_visits.append(
-                        {
-                            "visit_id": f"{dest.id}:{base_pid}:d{g_day}:i{v_idx}",
-                            "day": g_day,
-                            "slot": slot_label,
-                            "place_id": sv.place_id,
-                            "base_place_id": base_pid,
-                            "name": sv.name,
-                            "category": str(meta.get("category") or "Sightseeing"),
-                            "destination_id": dest.id,
-                            "destination_name": dest.name,
-                            "latitude": float(meta.get("latitude") or dest.latitude),
-                            "longitude": float(meta.get("longitude") or dest.longitude),
-                            "arrival": sv.arrival.isoformat(),
-                            "departure": sv.departure.isoformat(),
-                            "start_time": sv.arrival.strftime("%H:%M"),
-                            "end_time": sv.departure.strftime("%H:%M"),
-                            "visit_minutes": int(sv.visit_minutes),
-                            "duration_minutes": int(sv.visit_minutes),
-                            "estimated_cost": "0",
-                            "opening_hours_status": str(meta.get("opening_hours_status") or "not_verified"),
-                            "source": str(meta.get("source") or "curated_city_catalog"),
-                            "is_pinned": bool(meta.get("is_pinned")),
-                            "status": "NOT_STARTED",
-                            "optimizer": f"ortools_cpsat:{res.solver_optimality}",
-                        }
-                    )
-                for l_idx, leg in enumerate(d_obj.legs):
-                    if l_idx + 1 < len(d_obj.visits):
-                        orig_sv = d_obj.visits[l_idx]
-                        dest_sv = d_obj.visits[l_idx + 1]
-                        out_routes.append(
-                            {
-                                "day": g_day,
-                                "origin_place_id": orig_sv.place_id,
-                                "destination_place_id": dest_sv.place_id,
-                                "origin": {"latitude": leg.origin.latitude, "longitude": leg.origin.longitude},
-                                "destination": {"latitude": leg.destination.latitude, "longitude": leg.destination.longitude},
-                                "distance_meters": int(leg.distance_meters or 0),
-                                "distance_km": round(float(leg.distance_meters or 0) / 1000.0, 2),
-                                "duration_seconds": int(round(float(leg.duration_seconds or 0))),
-                                "duration_min": max(5, int(round(float(leg.duration_seconds or 0) / 60.0))),
-                                "travel_mode": leg.travel_mode,
-                                "route_status": leg.route_status,
-                                "source": leg.source,
-                                "geometry": leg.geometry,
-                            }
-                        )
+            out_visits, out_routes = _serialize_ortools_result(
+                dest, res, starting_day_number=starting_day_number, stop_meta=stop_meta,
+            )
             return out_visits, out_routes, f"ortools_cpsat:{res.solver_optimality}"
     except Exception:
         pass
 
-    # Fallback: deterministic nearest-neighbor per day
-    fb_visits: list[dict[str, Any]] = []
-    fb_routes: list[dict[str, Any]] = []
-    for d in range(stay_days):
-        dv, dr = _build_local_day_schedule(
-            dest,
-            day_number=starting_day_number + d,
-            day_date=start_date + timedelta(days=d),
-            interests=interests,
-            pinned_names=pinned_names if d == 0 else [],
-            start_idx=d * 3,
-            travel_mode=travel_mode,
-        )
-        fb_visits.extend(dv)
-        fb_routes.extend(dr)
-    return fb_visits, fb_routes, "nearest_neighbor_fallback"
+    return _fallback_nearest_neighbor(
+        dest, start_date=start_date, stay_days=stay_days, starting_day_number=starting_day_number,
+        interests=interests, pinned_names=pinned_names, travel_mode=travel_mode,
+    )
+
+
+async def _fetch_live_attraction_stops(
+    dest: DestinationSpec,
+    interests: list[str],
+) -> tuple[list[dict[str, Any]], str]:
+    if settings.attraction_provider in ("mock", ""):
+        return get_landmarks_for_destination(dest.id), "curated_city_catalog"
+    try:
+        prov = get_attraction_provider()
+        res = await prov.search(dest.name, list(interests) or ["Heritage"], None, None, None)
+        stops = [
+            {
+                "place_id": a.place_id,
+                "name": a.name,
+                "category": a.category,
+                "latitude": a.latitude,
+                "longitude": a.longitude,
+                "rating": a.rating,
+                "opening_hours_status": a.opening_hours_status,
+                "source": a.source,
+                "visit_duration_minutes": a.visit_duration_minutes or 75,
+                "city": dest.name,
+                "destination_id": dest.id,
+            }
+            for a in (getattr(res, "attractions", []) or [])[:12]
+        ]
+        if stops:
+            return stops, stops[0]["source"]
+    except Exception:
+        pass
+    return get_landmarks_for_destination(dest.id), "curated_city_catalog"
+
+
+async def _fetch_live_route_matrix(
+    stops: list[dict[str, Any]],
+    travel_mode: str,
+) -> dict[tuple[str, str], Route]:
+    has_ors = settings.routes_provider == "ors" or bool(
+        settings.ors_api_key and settings.ors_api_key.get_secret_value().strip() and settings.routes_provider != "mock"
+    )
+    if not has_ors or len(stops) < 2:
+        return {}
+    try:
+        from app.schemas.route import MatrixInput
+        pts = [Point(latitude=float(s["latitude"]), longitude=float(s["longitude"])) for s in stops[:6]]
+        rprov = get_routes_provider()
+        t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE") else "DRIVE"
+        mat = await rprov.matrix(MatrixInput(origins=pts, destinations=pts, travel_mode=t_mode))  # type: ignore[arg-type]
+        return {
+            (str(stops[i]["name"]).casefold(), str(stops[j]["name"]).casefold()): rt
+            for i, row in enumerate(mat.rows)
+            for j, rt in enumerate(row)
+            if i != j and rt.route_status == "available"
+        }
+    except Exception:
+        return {}
 
 
 async def _discover_live_attractions_and_routes(
@@ -493,60 +648,8 @@ async def _discover_live_attractions_and_routes(
     """Use configured live .env providers (SerpAPI/Google Places & ORS) with safe curated fallback."""
     if settings.environment.strip().lower() == "test":
         return get_landmarks_for_destination(dest.id), {}, "curated_city_catalog"
-
-    stops: list[dict[str, Any]] = []
-    discovery_source = "curated_city_catalog"
-    if settings.attraction_provider not in ("mock", ""):
-        try:
-            prov = get_attraction_provider()
-            res = await prov.search(
-                dest.name,
-                list(interests) or ["Heritage"],
-                None,
-                None,
-                None,
-            )
-            for a in (getattr(res, "attractions", []) or [])[:12]:
-                stops.append(
-                    {
-                        "place_id": a.place_id,
-                        "name": a.name,
-                        "category": a.category,
-                        "latitude": a.latitude,
-                        "longitude": a.longitude,
-                        "rating": a.rating,
-                        "opening_hours_status": a.opening_hours_status,
-                        "source": a.source,
-                        "visit_duration_minutes": a.visit_duration_minutes or 75,
-                        "city": dest.name,
-                        "destination_id": dest.id,
-                    }
-                )
-            if stops:
-                discovery_source = stops[0]["source"]
-        except Exception:
-            stops = []
-    if not stops:
-        stops = get_landmarks_for_destination(dest.id)
-
-    live_routes: dict[tuple[str, str], Route] = {}
-    if settings.routes_provider == "ors" or (
-        settings.ors_api_key and settings.ors_api_key.get_secret_value().strip() and settings.routes_provider != "mock"
-    ):
-        try:
-            from app.schemas.route import MatrixInput
-            pts = [Point(latitude=float(s["latitude"]), longitude=float(s["longitude"])) for s in stops[:6]]
-            if len(pts) >= 2:
-                rprov = get_routes_provider()
-                t_mode = travel_mode if travel_mode in ("DRIVE", "WALK", "BICYCLE") else "DRIVE"
-                mat = await rprov.matrix(MatrixInput(origins=pts, destinations=pts, travel_mode=t_mode))  # type: ignore[arg-type]
-                for i, row in enumerate(mat.rows):
-                    for j, rt in enumerate(row):
-                        if i != j and rt.route_status == "available":
-                            live_routes[(str(stops[i]["name"]).casefold(), str(stops[j]["name"]).casefold())] = rt
-        except Exception:
-            live_routes = {}
-
+    stops, discovery_source = await _fetch_live_attraction_stops(dest, interests)
+    live_routes = await _fetch_live_route_matrix(stops, travel_mode)
     return stops, live_routes, discovery_source
 
 
@@ -669,6 +772,42 @@ async def _create_base_trip_shell(
     return trip, run, access_token
 
 
+def _parse_visit_start_time(raw_time: Any) -> time | None:
+    if not raw_time:
+        return None
+    try:
+        parts = str(raw_time).split(":")
+        return time(int(parts[0]), int(parts[1]))
+    except Exception:
+        return None
+
+
+async def _upsert_trip_progress_row(
+    session: AsyncSession,
+    trip: Trip,
+    *,
+    version: int,
+    initial_dest_id: str | None,
+) -> None:
+    prog = await session.scalar(select(TripProgress).where(TripProgress.trip_id == trip.id))
+    if prog is None:
+        session.add(
+            TripProgress(
+                trip_id=trip.id,
+                status="NOT_STARTED",
+                current_day=1,
+                current_destination_id=initial_dest_id,
+                current_version=version,
+                last_approved_version=trip.last_approved_version,
+            )
+        )
+        return
+    prog.current_version = version
+    if initial_dest_id:
+        prog.current_destination_id = initial_dest_id
+    prog.updated_at = _utcnow()
+
+
 async def _persist_proposal_and_progress(
     session: AsyncSession,
     *,
@@ -697,20 +836,13 @@ async def _persist_proposal_and_progress(
         )
     )
     for v in proposal_with_meta.get("visits", []):
-        st = None
-        if v.get("start_time"):
-            try:
-                parts = str(v["start_time"]).split(":")
-                st = time(int(parts[0]), int(parts[1]))
-            except Exception:
-                st = None
         session.add(
             PlannedVisit(
                 workflow_id=run.workflow_id,
                 version=version,
                 day=int(v["day"]),
                 place_id=str(v["place_id"])[:128],
-                start_time=st,
+                start_time=_parse_visit_start_time(v.get("start_time")),
                 duration_minutes=int(v.get("duration_minutes") or 60),
                 estimated_cost=Decimal(str(v.get("estimated_cost") or 0)),
             )
@@ -728,23 +860,7 @@ async def _persist_proposal_and_progress(
             )
         )
 
-    prog = await session.scalar(select(TripProgress).where(TripProgress.trip_id == trip.id))
-    if prog is None:
-        prog = TripProgress(
-            trip_id=trip.id,
-            status="NOT_STARTED",
-            current_day=1,
-            current_destination_id=initial_dest_id,
-            current_version=version,
-            last_approved_version=trip.last_approved_version,
-        )
-        session.add(prog)
-    else:
-        prog.current_version = version
-        if initial_dest_id:
-            prog.current_destination_id = initial_dest_id
-        prog.updated_at = _utcnow()
-
+    await _upsert_trip_progress_row(session, trip, version=version, initial_dest_id=initial_dest_id)
     for dr in dest_rows:
         session.add(dr)
     await session.flush()
@@ -899,22 +1015,23 @@ async def create_within_city_trip(
     }
 
 
+def _intercity_verification_label(unknown_legs: int, has_live_leg: bool) -> str:
+    if unknown_legs > 0:
+        return "unknown"
+    if has_live_leg:
+        return "live_quote"
+    return "catalog_estimate"
+
+
 def _compute_multi_city_budget_ledger(
     dest_items: list[dict[str, Any]],
     legs: list[dict[str, Any]],
     total_budget: float,
 ) -> dict[str, Any]:
     """Compute honest budget summary & ledger with nights=max(0, stay_days-1) and unknown fares=None."""
-    known_leg_fares: list[int] = []
-    unknown_legs = 0
-    for leg in legs:
-        raw_fare = leg.get("total_fare_inr")
-        if raw_fare is None:
-            unknown_legs += 1
-        else:
-            known_leg_fares.append(int(raw_fare))
-
-    intercity_known_sum: int | None = sum(known_leg_fares) if (known_leg_fares or not legs) else None
+    known_leg_fares = [int(leg["total_fare_inr"]) for leg in legs if leg.get("total_fare_inr") is not None]
+    unknown_legs = len(legs) - len(known_leg_fares)
+    intercity_total: int | None = sum(known_leg_fares) if (unknown_legs == 0 and (known_leg_fares or not legs)) else None
     hotel_total = sum(
         int((d.get("hotel") or {}).get("nightly_inr") or 0) * max(0, int(d.get("hotel_nights", max(0, int(d["stay_days"]) - 1))))
         for d in dest_items
@@ -922,8 +1039,7 @@ def _compute_multi_city_budget_ledger(
     has_live_hotel = any(bool((d.get("hotel") or {}).get("is_live_quote")) for d in dest_items)
     has_live_leg = any(bool(l.get("is_live_quote")) for l in legs)
     allocated_sum = round(sum(float(d["allocated_budget_inr"]) for d in dest_items), 2)
-    known_committed = hotel_total + (sum(known_leg_fares) if known_leg_fares else 0)
-    remaining_for_rest = max(0.0, total_budget - known_committed)
+    remaining_for_rest = max(0.0, total_budget - (hotel_total + sum(known_leg_fares)))
     local_transport_est = round(remaining_for_rest * 0.20, 2)
     food_est = round(remaining_for_rest * 0.40, 2)
     attractions_est = round(remaining_for_rest * 0.20, 2)
@@ -932,32 +1048,40 @@ def _compute_multi_city_budget_ledger(
     return {
         "total_budget_inr": round(total_budget, 2),
         "allocated_sum_inr": allocated_sum,
-        "estimated_intercity_inr": intercity_known_sum if unknown_legs == 0 else None,
-        "known_intercity_subtotal_inr": sum(known_leg_fares) if known_leg_fares else 0,
+        "estimated_intercity_inr": intercity_total,
+        "known_intercity_subtotal_inr": sum(known_leg_fares),
         "unknown_fare_legs_count": unknown_legs,
         "estimated_hotel_inr": hotel_total,
         "budget_completeness": "partial" if unknown_legs > 0 else "complete",
         "budget_ledger": [
-            {
-                "category": "hotels",
-                "amount_inr": hotel_total,
-                "verification": "live_quote" if has_live_hotel else "catalog_estimate",
-            },
-            {
-                "category": "intercity_transport",
-                "amount_inr": intercity_known_sum if unknown_legs == 0 else None,
-                "verification": (
-                    "unknown"
-                    if unknown_legs > 0
-                    else ("live_quote" if has_live_leg else "catalog_estimate")
-                ),
-            },
+            {"category": "hotels", "amount_inr": hotel_total, "verification": "live_quote" if has_live_hotel else "catalog_estimate"},
+            {"category": "intercity_transport", "amount_inr": intercity_total, "verification": _intercity_verification_label(unknown_legs, has_live_leg)},
             {"category": "local_transport", "amount_inr": local_transport_est, "verification": "estimate"},
             {"category": "attractions", "amount_inr": attractions_est, "verification": "estimate"},
             {"category": "food", "amount_inr": food_est, "verification": "estimate"},
             {"category": "contingency", "amount_inr": contingency_est, "verification": "user_defined"},
         ],
     }
+
+
+def _resolve_and_validate_stops(
+    stops: list[DestinationStopInput],
+    total_budget: float,
+) -> tuple[list[DestinationSpec], float]:
+    if len(stops) > settings.max_multi_destinations:
+        raise ValueError(f"At most {settings.max_multi_destinations} destinations are allowed per journey.")
+    explicit_sum = sum(float(s.allocated_budget) for s in stops if s.allocated_budget is not None)
+    if explicit_sum > total_budget + 0.01:
+        raise ValueError(
+            f"Explicit destination budgets (₹{explicit_sum:,.0f}) exceed total trip budget (₹{total_budget:,.0f})."
+        )
+    resolved_specs: list[DestinationSpec] = []
+    for st in stops:
+        sp = resolve_destination(st.destination)
+        if sp is None:
+            raise ValueError(f"Unsupported destination: {st.destination}")
+        resolved_specs.append(sp)
+    return resolved_specs, explicit_sum
 
 
 def _assemble_multi_destination_plan(
@@ -970,28 +1094,10 @@ def _assemble_multi_destination_plan(
     starting_day_number: int = 1,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], date]:
     """Build strictly sequential N-leg plan: Destination N-1 is ALWAYS origin of Destination N."""
-    if len(stops) > settings.max_multi_destinations:
-        raise ValueError(f"At most {settings.max_multi_destinations} destinations are allowed per journey.")
-
-    # Finding 9C (P1): Reject explicit destination budget allocations that exceed total_budget!
-    explicit_sum = sum(float(s.allocated_budget) for s in stops if s.allocated_budget is not None)
-    if explicit_sum > total_budget + 0.01:
-        raise ValueError(
-            f"Explicit destination budgets (₹{explicit_sum:,.0f}) exceed total trip budget (₹{total_budget:,.0f})."
-        )
-
-    resolved_specs: list[DestinationSpec] = []
-    for st in stops:
-        sp = resolve_destination(st.destination)
-        if sp is None:
-            raise ValueError(f"Unsupported destination: {st.destination}")
-        resolved_specs.append(sp)
-
+    resolved_specs, explicit_sum = _resolve_and_validate_stops(stops, total_budget)
     total_days = sum(max(1, int(s.stay_days)) for s in stops)
-    unallocated_stops = [s for s in stops if s.allocated_budget is None]
-    unallocated_days = sum(max(1, int(s.stay_days)) for s in unallocated_stops)
-    remaining_budget_pool = max(0.0, total_budget - explicit_sum)
-    per_day_budget = remaining_budget_pool / max(1, unallocated_days) if unallocated_days > 0 else 0.0
+    unallocated_days = sum(max(1, int(s.stay_days)) for s in stops if s.allocated_budget is None)
+    per_day_budget = max(0.0, total_budget - explicit_sum) / max(1, unallocated_days) if unallocated_days > 0 else 0.0
 
     cursor_date = start_date
     dest_items: list[dict[str, Any]] = []
@@ -1002,7 +1108,7 @@ def _assemble_multi_destination_plan(
 
     for idx, (st, sp) in enumerate(zip(stops, resolved_specs)):
         stay_days = max(1, int(st.stay_days))
-        hotel_nights = max(0, stay_days - 1)  # Finding 9A: 2 calendar days = 1 hotel night!
+        hotel_nights = max(0, stay_days - 1)
         arr_date = cursor_date
         dep_date = arr_date + timedelta(days=stay_days - 1)
         alloc = round(float(st.allocated_budget) if st.allocated_budget is not None else per_day_budget * stay_days, 2)
@@ -1012,36 +1118,20 @@ def _assemble_multi_destination_plan(
         if idx > 0:
             prev_sp = resolved_specs[idx - 1]
             from_name = prev_sp.name
-            leg_in = _safe_catalog_transport(
-                prev_sp,
-                sp,
-                travellers=travellers,
-                preferred_mode=st.transport_mode_in,
-            )
+            leg_in = _safe_catalog_transport(prev_sp, sp, travellers=travellers, preferred_mode=st.transport_mode_in)
             leg_in["sequence_order"] = idx
             leg_in["travel_date"] = arr_date.isoformat()
             legs.append(leg_in)
 
         max_nightly = max(1000, int((alloc * 0.4) / max(1, hotel_nights or 1)))
         hotel_info = _safe_catalog_hotel(sp, max_nightly_inr=max_nightly)
-        food_picks = _safe_food_picks(sp)
-
-        local_names: list[str] = []
         dv, dr, seg_opt = _optimize_with_ortools(
-            sp,
-            start_date=arr_date,
-            stay_days=stay_days,
-            starting_day_number=global_day,
-            interests=interests,
-            pinned_names=st.pinned_places,
-            budget_inr=alloc,
-            travellers=travellers,
+            sp, start_date=arr_date, stay_days=stay_days, starting_day_number=global_day,
+            interests=interests, pinned_names=st.pinned_places, budget_inr=alloc, travellers=travellers,
         )
         visits.extend(dv)
         routes.extend(dr)
-        local_names.extend([v["name"] for v in dv])
         global_day += stay_days
-
         dest_items.append(
             {
                 "sequence_order": idx,
@@ -1061,8 +1151,8 @@ def _assemble_multi_destination_plan(
                 "transport_mode_in": leg_in.get("selected_mode") if leg_in else None,
                 "transport_in": leg_in,
                 "hotel": hotel_info,
-                "food_highlights": food_picks,
-                "local_stops": local_names,
+                "food_highlights": _safe_food_picks(sp),
+                "local_stops": [v["name"] for v in dv],
                 "optimizer_status": seg_opt,
                 "check_in_out_note": f"Check-in ~14:00 on {arr_date.isoformat()} • Check-out ~11:00 on {dep_date.isoformat()} ({hotel_nights} night(s))",
                 "transfer_buffer_minutes": 90 if idx > 0 else 0,
@@ -1070,8 +1160,7 @@ def _assemble_multi_destination_plan(
         )
         cursor_date = dep_date + timedelta(days=1)
 
-    end_date = start_date + timedelta(days=max(0, total_days - 1))
-    return dest_items, legs, visits, routes, end_date
+    return dest_items, legs, visits, routes, start_date + timedelta(days=max(0, total_days - 1))
 
 
 async def create_multi_destination_trip(
@@ -1191,81 +1280,57 @@ async def create_multi_destination_trip(
     }
 
 
-async def update_multi_destination_stops(
+async def _collect_pinned_by_destination(
     session: AsyncSession,
-    trip: Trip,
-    req: UpdateDestinationsRequest,
-) -> dict[str, Any]:
-    """Add/remove/reorder/change durations & recalculate all sequential legs & budgets."""
-    run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
-    if run is None:
-        raise ValueError("Trip workflow not found")
-
-    # Preserve pinned activity names across recalculation when requested
-    pinned_by_dest: dict[str, list[str]] = {}
-    if req.preserve_pinned:
-        cur_ver = max(1, int(run.itinerary_version or 1))
-        pinned_rows = (
-            await session.scalars(
-                select(ActivityProgress).where(
-                    ActivityProgress.trip_id == trip.id,
-                    ActivityProgress.itinerary_version == cur_ver,
-                    ActivityProgress.is_pinned.is_(True),
-                )
+    trip_id: UUID,
+    run: WorkflowRun,
+) -> dict[str, list[str]]:
+    cur_ver = max(1, int(run.itinerary_version or 1))
+    pinned_rows = (
+        await session.scalars(
+            select(ActivityProgress).where(
+                ActivityProgress.trip_id == trip_id,
+                ActivityProgress.itinerary_version == cur_ver,
+                ActivityProgress.is_pinned.is_(True),
             )
-        ).all()
-        cur_iv = await session.scalar(
-            select(ItineraryVersion)
-            .where(ItineraryVersion.workflow_id == run.workflow_id)
-            .order_by(desc(ItineraryVersion.version))
         )
-        dest_lookup: dict[str, str] = {}
-        for v in ((cur_iv.proposal or {}).get("visits") or []) if cur_iv else []:
-            dest_lookup[str(v.get("place_id"))] = str(v.get("destination_id") or "")
-        for p in pinned_rows:
-            did = dest_lookup.get(p.place_id, "")
-            if did:
-                pinned_by_dest.setdefault(did, []).append(p.place_name)
+    ).all()
+    cur_iv = await session.scalar(
+        select(ItineraryVersion)
+        .where(ItineraryVersion.workflow_id == run.workflow_id)
+        .order_by(desc(ItineraryVersion.version))
+    )
+    dest_lookup = {
+        str(v.get("place_id")): str(v.get("destination_id") or "")
+        for v in (((cur_iv.proposal or {}).get("visits") or []) if cur_iv else [])
+    }
+    pinned_by_dest: dict[str, list[str]] = {}
+    for p in pinned_rows:
+        did = dest_lookup.get(p.place_id, "")
+        if did:
+            pinned_by_dest.setdefault(did, []).append(p.place_name)
+    return pinned_by_dest
 
-    stops: list[DestinationStopInput] = []
-    for st in req.destinations:
+
+def _merge_pinned_into_stops(
+    req_stops: list[DestinationStopInput],
+    pinned_by_dest: dict[str, list[str]],
+) -> list[DestinationStopInput]:
+    merged_stops: list[DestinationStopInput] = []
+    for st in req_stops:
         sp = resolve_destination(st.destination)
         merged_pins = list(st.pinned_places)
         if sp and sp.id in pinned_by_dest:
-            for nm in pinned_by_dest[sp.id]:
-                if nm not in merged_pins:
-                    merged_pins.append(nm)
-        stops.append(st.model_copy(update={"pinned_places": merged_pins}))
+            merged_pins.extend(nm for nm in pinned_by_dest[sp.id] if nm not in merged_pins)
+        merged_stops.append(st.model_copy(update={"pinned_places": merged_pins}))
+    return merged_stops
 
-    start_dt = req.start_date or trip.departure_date
-    total_budget = float(req.total_budget) if req.total_budget is not None else float(trip.budget)
-    dest_items, legs, visits, routes, end_date = _assemble_multi_destination_plan(
-        stops,
-        start_date=start_dt,
-        travellers=trip.travellers,
-        total_budget=total_budget,
-        interests=list(trip.interests or []),
-    )
 
-    # Replace trip_destinations rows atomically
-    old_rows = (await session.scalars(select(TripDestination).where(TripDestination.trip_id == trip.id))).all()
-    for r in old_rows:
-        await session.delete(r)
-    await session.flush()
-
-    trip.trip_mode = "multi_destination" if len(dest_items) > 1 else "within_city"
-    trip.origin = dest_items[0]["destination_name"] if len(dest_items) > 1 else None
-    trip.destination = dest_items[-1]["destination_name"]
-    trip.departure_date = start_dt
-    trip.return_date = end_date
-    trip.budget = Decimal(str(round(total_budget, 2)))
-
-    new_version = int(run.itinerary_version or 0) + 1
-    total_days = max(1, (end_date - start_dt).days + 1)
-    dest_rows = [
+def _build_trip_destination_rows(trip_id: UUID, dest_items: list[dict[str, Any]]) -> list[TripDestination]:
+    return [
         TripDestination(
             id=uuid4(),
-            trip_id=trip.id,
+            trip_id=trip_id,
             sequence_order=d["sequence_order"],
             destination_id=d["destination_id"],
             destination_name=d["destination_name"],
@@ -1282,6 +1347,42 @@ async def update_multi_destination_stops(
         )
         for d in dest_items
     ]
+
+
+async def update_multi_destination_stops(
+    session: AsyncSession,
+    trip: Trip,
+    req: UpdateDestinationsRequest,
+) -> dict[str, Any]:
+    """Add/remove/reorder/change durations & recalculate all sequential legs & budgets."""
+    run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip.id))
+    if run is None:
+        raise ValueError("Trip workflow not found")
+
+    pinned_by_dest = await _collect_pinned_by_destination(session, trip.id, run) if req.preserve_pinned else {}
+    stops = _merge_pinned_into_stops(req.destinations, pinned_by_dest)
+
+    start_dt = req.start_date or trip.departure_date
+    total_budget = float(req.total_budget) if req.total_budget is not None else float(trip.budget)
+    dest_items, legs, visits, routes, end_date = _assemble_multi_destination_plan(
+        stops, start_date=start_dt, travellers=trip.travellers,
+        total_budget=total_budget, interests=list(trip.interests or []),
+    )
+
+    old_rows = (await session.scalars(select(TripDestination).where(TripDestination.trip_id == trip.id))).all()
+    for r in old_rows:
+        await session.delete(r)
+    await session.flush()
+
+    trip.trip_mode = "multi_destination" if len(dest_items) > 1 else "within_city"
+    trip.origin = dest_items[0]["destination_name"] if len(dest_items) > 1 else None
+    trip.destination = dest_items[-1]["destination_name"]
+    trip.departure_date = start_dt
+    trip.return_date = end_date
+    trip.budget = Decimal(str(round(total_budget, 2)))
+
+    new_version = int(run.itinerary_version or 0) + 1
+    total_days = max(1, (end_date - start_dt).days + 1)
     upd_budget_summary = _compute_multi_city_budget_ledger(dest_items, legs, total_budget)
     upd_route_sources = {str(r.get("source") or "haversine_city_estimate") for r in routes}
     proposal = {
@@ -1304,13 +1405,9 @@ async def update_multi_destination_stops(
         ),
     }
     digest = await _persist_proposal_and_progress(
-        session,
-        trip=trip,
-        run=run,
-        version=new_version,
-        proposal=proposal,
+        session, trip=trip, run=run, version=new_version, proposal=proposal,
         initial_dest_id=dest_items[0]["destination_id"],
-        dest_rows=dest_rows,
+        dest_rows=_build_trip_destination_rows(trip.id, dest_items),
     )
     publish_trip_event(trip.id, "itinerary_version_updated", {"version": new_version, "route_label": proposal["route_label"]})
     return {

@@ -71,11 +71,19 @@ function downloadJsonFile(filename: string, data: unknown) {
   URL.revokeObjectURL(url);
 }
 
+function formatTicketField(val: unknown, fallback = "—"): string {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return String(val) || fallback;
+  }
+  return JSON.stringify(val);
+}
+
 export function BookingExecutionSection({
   trip,
   executionLaunched,
   onBackToReview,
-}: BookingExecutionSectionProps) {
+}: Readonly<BookingExecutionSectionProps>) {
   const queryClient = useQueryClient();
   const nights = Math.max(
     1,
@@ -126,7 +134,7 @@ export function BookingExecutionSection({
   });
 
   const chosenTravel = useMemo<StoredTransportSelection>(() => {
-    if (storedTransport && storedTransport.id) {
+    if (storedTransport?.id) {
       return storedTransport;
     }
     const first = catalogTravelQuery.data?.items?.[0];
@@ -162,7 +170,7 @@ export function BookingExecutionSection({
   }, [storedTransport, catalogTravelQuery.data, trip.origin, trip.destination, trip.travellers]);
 
   const chosenHotel = useMemo<StoredHotelSelection>(() => {
-    if (storedHotel && storedHotel.id) {
+    if (storedHotel?.id) {
       return storedHotel;
     }
     const first = catalogHotelsQuery.data?.items?.[1] ?? catalogHotelsQuery.data?.items?.[0];
@@ -257,7 +265,7 @@ export function BookingExecutionSection({
     onSuccess: (orderRes) => {
       setRazorpayOrder(orderRes);
       setStage("razorpay");
-      queryClient.invalidateQueries({ queryKey: ["trip-booking-status", trip.trip_id] });
+      void queryClient.invalidateQueries({ queryKey: ["trip-booking-status", trip.trip_id] });
     },
   });
 
@@ -276,7 +284,7 @@ export function BookingExecutionSection({
     onSuccess: (res) => {
       setIssuedTicket(res.ticket);
       setStage("tickets");
-      queryClient.invalidateQueries({ queryKey: ["trip-booking-status", trip.trip_id] });
+      void queryClient.invalidateQueries({ queryKey: ["trip-booking-status", trip.trip_id] });
     },
   });
 
@@ -302,8 +310,12 @@ export function BookingExecutionSection({
   };
 
   const totalBookingInr = chosenTravel.priceInr + chosenHotel.nightlyInr * nights;
-  const TravelModeIcon =
-    chosenTravel.mode === "RAIL" ? Train : chosenTravel.mode === "BUS" ? Bus : Plane;
+  let TravelModeIcon = Plane;
+  if (chosenTravel.mode === "RAIL") {
+    TravelModeIcon = Train;
+  } else if (chosenTravel.mode === "BUS") {
+    TravelModeIcon = Bus;
+  }
 
   return (
     <div className="space-y-6">
@@ -515,11 +527,11 @@ export function BookingExecutionSection({
 
                 <div className="flex flex-col gap-1">
                   <label htmlFor="bk-seat" className="text-xs font-bold text-ink">
-                    {chosenTravel.mode === "RAIL"
-                      ? "Berth / Seat Preference"
-                      : chosenTravel.mode === "BUS"
-                      ? "Sleeper / Seat Deck"
-                      : "Flight Seat Preference"}
+                    {(() => {
+                      if (chosenTravel.mode === "RAIL") return "Berth / Seat Preference";
+                      if (chosenTravel.mode === "BUS") return "Sleeper / Seat Deck";
+                      return "Flight Seat Preference";
+                    })()}
                   </label>
                   <select
                     id="bk-seat"
@@ -741,7 +753,7 @@ export function BookingExecutionSection({
                       <Ticket className="h-5 w-5 text-emerald-900" />
                       <div>
                         <p className="text-sm font-bold text-ink">
-                          {String(issuedTicket.travel_ticket.ticket_type || "Travel E-Ticket")}
+                          {formatTicketField(issuedTicket.travel_ticket.ticket_type, "Travel E-Ticket")}
                         </p>
                         <p className="font-mono text-xs font-bold text-emerald-950">
                           PNR / Ticket: {issuedTicket.travel_pnr}
@@ -768,9 +780,9 @@ export function BookingExecutionSection({
                       .map(([key, val]) => (
                         <div key={key}>
                           <dt className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                            {key.replace(/_/g, " ")}
+                            {key.replaceAll("_", " ")}
                           </dt>
-                          <dd className="font-semibold text-ink">{String(val)}</dd>
+                          <dd className="font-semibold text-ink">{formatTicketField(val)}</dd>
                         </div>
                       ))}
                   </dl>
@@ -783,7 +795,7 @@ export function BookingExecutionSection({
                       <Building2 className="h-5 w-5 text-emerald-900" />
                       <div>
                         <p className="text-sm font-bold text-ink">
-                          {String(issuedTicket.hotel_voucher.voucher_type || "Hotel Voucher")}
+                          {formatTicketField(issuedTicket.hotel_voucher.voucher_type, "Hotel Voucher")}
                         </p>
                         <p className="font-mono text-xs font-bold text-emerald-950">
                           Confirmation: {issuedTicket.hotel_confirmation_code}
@@ -810,9 +822,9 @@ export function BookingExecutionSection({
                       .map(([key, val]) => (
                         <div key={key}>
                           <dt className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                            {key.replace(/_/g, " ")}
+                            {key.replaceAll("_", " ")}
                           </dt>
-                          <dd className="font-semibold text-ink">{String(val)}</dd>
+                          <dd className="font-semibold text-ink">{formatTicketField(val)}</dd>
                         </div>
                       ))}
                   </dl>
