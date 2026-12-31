@@ -27,6 +27,7 @@ from app.services.chitragupt_memory import (
     get_past_bookings_context,
     recall_relevant_memories,
 )
+from app.services.chitragupt_screen_tools import format_screen_state_block
 from app.services.chitragupt_tools import get_gemini_tool_declarations
 from app.services.thinking_level_selector import (
     normalize_thinking_level,
@@ -71,6 +72,7 @@ def build_chitragupt_system_instruction(
     past_bookings: dict[str, Any] | None = None,
     behavior: dict[str, Any] | None = None,
     knowledge_block: str | None = None,
+    screen_state: dict[str, Any] | None = None,
 ) -> str:
     lang_name = LANGUAGE_NAMES.get(language_code, "English")
     ctx_lines: list[str] = [
@@ -110,6 +112,9 @@ def build_chitragupt_system_instruction(
         ctx_lines.append(f"Frequent user tool patterns: {top}.")
     if knowledge_block:
         ctx_lines.append(knowledge_block)
+    screen_block = format_screen_state_block(screen_state)
+    if screen_block:
+        ctx_lines.append(screen_block)
 
     ctx_block = "\n".join(ctx_lines)
     return (
@@ -147,7 +152,12 @@ def build_chitragupt_system_instruction(
         "   - Outside-World & Open-Ended Knowledge: call `search_world_knowledge(query=...)` for real-time weather, visas, festivals, news, history, trivia, or any general question.\n"
         "7. FINANCIAL & BOOKING SAFETY: Never execute approve_itinerary, authorize_booking, initiate_payment, or prepare_ola_ride without explicit user confirmation in the UI. Always call the tool so the UI presents the confirmation card, and clearly explain the amount/destination and step.\n"
         "8. MULTILINGUAL & EMOTION AWARENESS: Respond naturally in the user's spoken language (English, Hindi, Telugu, Tamil, Marathi, Kannada, Malayalam, Bengali, Odia, Urdu, Bhojpuri, Konkani) and understand code-switching (e.g. 'Pune se Hyderabad ka trip plan karo'). Treat vocal tone cues purely as conversational context — never use emotion as authorization.\n"
-        "9. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction."
+        "9. If the user interrupts you or says 'wait' / 'stop' / 'cancel', immediately adapt to their new instruction.\n"
+        "10. LIVE SCREEN AWARENESS & VERIFIED UI CONTROL (CRITICAL):\n"
+        "    - You receive a structured, PII-redacted `LIVE SCREEN STATE` snapshot showing the exact page, planning mode, cities, multi-city stops, wizard step, dates, budgets, active day/stop, language, and Ola card visible to the user.\n"
+        "    - You can inspect it anytime with `get_screen_state` and make fine-grained dynamic updates with `set_planning_mode`, `set_multi_city_stops`, `set_ui_language`, `select_catalog_option`, `patch_screen_field`, and `trigger_ui_control` across all pages and all 50 Indian cities.\n"
+        "    - STRICT HONESTY RULE: After any UI tool returns, inspect `ui_verified` and `ui_mismatch` (and `screen_after`) in the function result. NEVER claim 'done', 'set', or 'updated on screen' if `ui_verified` is `false` — instead acknowledge the mismatch plainly and retry with the right tool or inform the user.\n"
+        "    - Never read, modify, or ask to bypass sensitive passenger/card/auth fields or HITL buttons (`approve_itinerary`, `authorize_booking`, `initiate_payment`, `confirm_ola_ride`)."
     )
 
 
@@ -201,6 +211,7 @@ async def create_chitragupt_session(
     thinking_level_override: str | None = None,
     preserved_turns: list[dict[str, Any]] | None = None,
     preserved_draft: dict[str, Any] | None = None,
+    screen_state: dict[str, Any] | None = None,
 ) -> tuple[ChitraguptSession, str, str | None, bool, str | None]:
     """Create a persistent DB session and mint a restricted ephemeral Gemini Live 1 token."""
     now = _utcnow()
@@ -244,6 +255,7 @@ async def create_chitragupt_session(
         past_bookings=past_bookings,
         behavior=behavior,
         knowledge_block=knowledge_block,
+        screen_state=screen_state,
     )
 
     interaction_id: str | None = None
