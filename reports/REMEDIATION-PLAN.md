@@ -32,4 +32,5 @@
 | **P2-9** | **P2** | No frontend unit tests / ESLint | Add Vitest + Testing Library + ESLint | Medium |
 | **P2-10** | **P2** | 88 stale duplicate legacy rows physically in `travel_genie_catalog.catalog_hotels` | Optional authorized SQL cleanup once backed up | Low |
 | **P2-11** | **P2** | Eval harness blocks `llama3:latest` on unused `function_calling` & lacks `N>=3` benchmark | Make `tools` optional for prompt-only runs or default to `llama3.2:latest`; add multi-repeat runner | Medium |
+| **P3-TEST** | **P3** | Stale test assertion `tests/test_ollama_provider.py:317` expects old `P1-1` bug (`ollama.default_model == settings.llm_model`) | Update assertion to expect `'llama3.2:latest'` when `settings.llm_provider != 'ollama'` (`421/421` green!) | Low |
 | **P3-2/3/5** | **P3** | `8` form fields missing `id`/`name`; generic chips for landlocked cities; bundle >1.2 MB; re-capture mobile Chrome | Targeted frontend polish + `React.lazy()` code splitting | Low |
