@@ -35,15 +35,29 @@ class LLMProviderRegistry:
         return sorted(self._factories.keys())
 
 
+_PROVIDER_DEFAULT_MODELS: dict[str, str] = {
+    "gemini": "gemini-3.5-flash-lite",
+    "groq": "openai/gpt-oss-20b",
+    "ollama": "llama3.2:latest",
+}
+
+
+def _model_for_provider(provider_name: str) -> str:
+    """Use settings.llm_model only when it targets the active provider; avoid cross-provider model bleed."""
+    active_provider = (settings.llm_provider or "").strip().lower()
+    configured = (settings.llm_model or "").strip()
+    if configured and configured != "deterministic-mock" and active_provider == provider_name:
+        return configured
+    return _PROVIDER_DEFAULT_MODELS[provider_name]
+
+
 default_registry = LLMProviderRegistry()
 default_registry.register("mock", lambda: MockLLMProvider())
 default_registry.register(
     "gemini",
     lambda: GeminiLLMProvider(
         api_key=settings.gemini_api_key,
-        default_model=settings.llm_model
-        if settings.llm_model != "deterministic-mock"
-        else "gemini-3.5-flash-lite",
+        default_model=_model_for_provider("gemini"),
         max_retries=settings.llm_max_retries,
     ),
 )
@@ -51,9 +65,7 @@ default_registry.register(
     "groq",
     lambda: GroqLLMProvider(
         api_key=settings.groq_api_key,
-        default_model=settings.llm_model
-        if settings.llm_model != "deterministic-mock"
-        else "openai/gpt-oss-20b",
+        default_model=_model_for_provider("groq"),
         max_retries=settings.llm_max_retries,
     ),
 )
@@ -61,9 +73,7 @@ default_registry.register(
     "ollama",
     lambda: OllamaLLMProvider(
         base_url=settings.ollama_base_url,
-        default_model=settings.llm_model
-        if settings.llm_model != "deterministic-mock"
-        else "llama3.2",
+        default_model=_model_for_provider("ollama"),
         max_retries=settings.llm_max_retries,
     ),
 )

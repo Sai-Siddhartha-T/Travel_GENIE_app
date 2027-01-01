@@ -5,6 +5,9 @@ from mcp.server import MCPServer
 from pydantic import Field
 
 from app.core.config import settings
+from app.core.logging import silence_noisy_http_loggers
+
+silence_noisy_http_loggers()
 from app.data.destinations import get_landmarks_for_destination, resolve_destination
 from app.schemas.attraction import Attraction, AttractionSearchResult, OpeningHoursResult
 from app.schemas.hospitality import RestaurantCandidate

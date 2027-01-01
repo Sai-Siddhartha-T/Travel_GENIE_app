@@ -25,10 +25,28 @@ def parse_result(reply: ToolResult, destination: str) -> AttractionSearchResult:
     return found
 
 
+_MOCK_MCP_ENV = {
+    "ENVIRONMENT": "test",
+    "ATTRACTION_PROVIDER": "mock",
+    "ROUTES_PROVIDER": "mock",
+    "HOTEL_PROVIDER": "mock",
+    "RESTAURANT_PROVIDER": "mock",
+    "TRANSPORT_PROVIDER": "mock",
+    "GEOCODING_PROVIDER": "mock",
+    "SERPAPI_API_KEY": "",
+    "GOOGLE_MAPS_API_KEY": "",
+}
+
+
 async def discover(trip: TravelRequest, python: Path = SERVER) -> AttractionSearchResult:
     if not python.is_file():
         raise RuntimeError(f"Attraction discovery failed: missing server interpreter {python}")
-    params = StdioServerParams(command=str(python), args=["-m", "app.tools.attraction_server"], cwd=BACKEND)
+    params = StdioServerParams(
+        command=str(python),
+        args=["-m", "app.tools.attraction_server"],
+        cwd=BACKEND,
+        env=_MOCK_MCP_ENV,
+    )
     try:
         async with asyncio.timeout(30), McpWorkbench(params) as bench:
             tools = await bench.list_tools()

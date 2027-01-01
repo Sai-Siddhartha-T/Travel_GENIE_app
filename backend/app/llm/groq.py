@@ -91,6 +91,10 @@ class GroqLLMProvider:
         raise ProviderUnavailableError("Groq request failed after retries")
 
     def _build_body(self, request: LLMRequest, model: str, json_mode: bool = False) -> dict:
+        max_tokens = request.max_output_tokens
+        if "gpt-oss" in model.casefold() and (max_tokens is None or max_tokens < 256):
+            # Reasoning tokens consume part of max_tokens on gpt-oss models.
+            max_tokens = 256
         body: dict = {
             "model": model,
             "messages": [
@@ -98,7 +102,7 @@ class GroqLLMProvider:
                 {"role": "user", "content": request.user_input},
             ],
             "temperature": request.temperature,
-            "max_tokens": request.max_output_tokens,
+            "max_tokens": max_tokens,
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}

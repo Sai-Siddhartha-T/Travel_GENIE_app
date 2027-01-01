@@ -23,8 +23,26 @@ def parse_result(reply: CallToolResult) -> str:
     return result.model_dump_json()
 
 
+_MOCK_MCP_ENV = {
+    "ENVIRONMENT": "test",
+    "ATTRACTION_PROVIDER": "mock",
+    "ROUTES_PROVIDER": "mock",
+    "HOTEL_PROVIDER": "mock",
+    "RESTAURANT_PROVIDER": "mock",
+    "TRANSPORT_PROVIDER": "mock",
+    "GEOCODING_PROVIDER": "mock",
+    "SERPAPI_API_KEY": "",
+    "GOOGLE_MAPS_API_KEY": "",
+}
+
+
 async def discover(trip: TravelRequest, python: Path = SERVER_PYTHON) -> AttractionSearchResult:
-    params = StdioServerParameters(command=str(python), args=["-m", "app.tools.attraction_server"], cwd=BACKEND)
+    params = StdioServerParameters(
+        command=str(python),
+        args=["-m", "app.tools.attraction_server"],
+        cwd=BACKEND,
+        env=_MOCK_MCP_ENV,
+    )
     try:
         async with Client(params, read_timeout_seconds=20) as client:
             tools = (await client.list_tools()).tools

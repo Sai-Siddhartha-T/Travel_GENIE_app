@@ -403,7 +403,8 @@ async def run_live(
             "scenario_ids": [scenario.scenario_id for scenario in selected],
             "results": [],
         }
-        _write_report(report, path)
+        if output_path is not None:
+            _write_report(report, output_path)
         return report
 
     cloud_without_consent = [

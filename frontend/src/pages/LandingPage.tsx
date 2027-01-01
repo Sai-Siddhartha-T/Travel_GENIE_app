@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import gsap from "gsap";
-import { ArrowLeftRight, ArrowRight, Layers, MapPin, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Layers, MapPin, Plus, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { listAllDestinations } from "../api/platform";
@@ -71,7 +71,16 @@ export function LandingPage() {
   const [destHero, setDestHero] = useState<string | null>(null);
   const [multiHeroes, setMultiHeroes] = useState<Record<string, string | null>>({});
   const heroContentRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const { t } = useI18n();
+
+  useEffect(() => {
+    if (drawerOpen) {
+      requestAnimationFrame(() => {
+        drawerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+  }, [drawerOpen]);
 
   const withinCity = useMemo(
     () => CITIES.find((c) => c.id === withinCityId) ?? CITIES[0]!,
@@ -360,7 +369,7 @@ export function LandingPage() {
 
         <div
           ref={heroContentRef}
-          className={`pointer-events-auto my-4 space-y-4 py-2 sm:my-auto sm:space-y-5 sm:py-6 ${showBottomCards ? "pb-52 sm:pb-64 md:pb-52" : "pb-20 sm:pb-6"}`}
+          className={`pointer-events-auto my-4 space-y-4 py-2 sm:my-auto sm:space-y-5 sm:py-6 ${showBottomCards ? "pb-64 sm:pb-68 md:pb-56" : "pb-28 sm:pb-20"}`}
         >
           <div className="tg-glass-card mx-auto w-full max-w-4xl space-y-3 rounded-2xl border border-white/60 bg-white/25 px-6 py-5 text-center text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md">
             <div className="hero-stagger flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-900">
@@ -577,6 +586,42 @@ export function LandingPage() {
                         </option>
                       ))}
                     </select>
+                    {multiStopIds.length > 1 && idx > 0 && (
+                      <button
+                        type="button"
+                        aria-label={`Move stop ${idx + 1} left`}
+                        onClick={() =>
+                          setMultiStopIds((prev) => {
+                            const next = [...prev];
+                            const tmp = next[idx - 1]!;
+                            next[idx - 1] = next[idx]!;
+                            next[idx] = tmp;
+                            return next;
+                          })
+                        }
+                        className="rounded p-0.5 text-slate-900 hover:bg-white/80"
+                      >
+                        <ArrowLeft className="h-3 w-3" />
+                      </button>
+                    )}
+                    {multiStopIds.length > 1 && idx < multiStopIds.length - 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Move stop ${idx + 1} right`}
+                        onClick={() =>
+                          setMultiStopIds((prev) => {
+                            const next = [...prev];
+                            const tmp = next[idx + 1]!;
+                            next[idx + 1] = next[idx]!;
+                            next[idx] = tmp;
+                            return next;
+                          })
+                        }
+                        className="rounded p-0.5 text-slate-900 hover:bg-white/80"
+                      >
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
                     {multiStopIds.length > 2 && (
                       <button
                         type="button"
@@ -621,10 +666,11 @@ export function LandingPage() {
           <AnimatePresence>
             {drawerOpen && (
               <motion.div
+                ref={drawerRef}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 8 }}
-                className="tg-glass-card space-y-4 rounded-2xl border border-white/60 bg-white/20 p-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md"
+                className="tg-glass-card space-y-4 rounded-2xl border border-white/60 bg-white/35 p-5 text-slate-950 ring-1 ring-slate-950/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),inset_0_-1px_0_rgba(15,23,42,0.08),0_10px_32px_rgba(15,23,42,0.18)] backdrop-blur-md"
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative max-w-sm flex-1">
@@ -646,10 +692,10 @@ export function LandingPage() {
                         key={cat}
                         type="button"
                         onClick={() => setSelectedCategory(selectedCategory === cat ? null : cat)}
-                        className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
                           selectedCategory === cat
-                            ? "bg-emerald-800 text-white shadow-sm"
-                            : "bg-stone-950/70 text-white/90 hover:bg-stone-900 hover:text-white"
+                            ? "border-emerald-300/60 bg-emerald-800 text-white shadow-sm"
+                            : "border-white/25 bg-stone-950/85 text-white hover:bg-stone-900"
                         }`}
                       >
                         {cat}

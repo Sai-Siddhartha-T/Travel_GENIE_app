@@ -179,10 +179,32 @@ def test_ollama_preflight_blocks_unverified_tool_calling(
     )
     assert report["capabilities"] == {
         "function_calling": False,
-        "structured_output": True,
+        "structured_output": None,
     }
     assert report["ready_for_evaluation"] is False
     assert report["preflight_error"] == "required_model_capabilities_unverified"
+
+
+def test_groq_preflight_sends_explicit_user_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = load_evaluation_settings()
+    seen_headers: dict[str, str] = {}
+
+    def fake_urlopen(request: Any, timeout: float) -> FakeResponse:
+        seen_headers.update({k.lower(): v for k, v in request.header_items()})
+        return FakeResponse(
+            {"data": [{"id": model} for model in settings.providers["groq"].models]}
+        )
+
+    monkeypatch.setattr(providers, "urlopen", fake_urlopen)
+    report = run_provider_preflight(
+        settings.providers["groq"],
+        {"GROQ_API_KEY": "test-key", "GROQ_FREE_TIER_CONFIRMED": "true"},
+        remote=True,
+    )
+    assert seen_headers.get("user-agent", "").startswith("TravelGenie-Eval/")
+    assert report["ready_for_evaluation"] is True
 
 
 def test_provider_error_classification_and_retry_after_are_safe() -> None:

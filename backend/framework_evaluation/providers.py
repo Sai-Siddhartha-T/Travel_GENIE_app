@@ -144,7 +144,10 @@ def _json_request(
     timeout_seconds: float,
 ) -> tuple[dict[str, Any], Mapping[str, str]]:
     data = None if body is None else json.dumps(body).encode("utf-8")
-    request = Request(url, data=data, headers=dict(headers or {}), method=method)
+    merged_headers = {"User-Agent": "TravelGenie-Eval/1.0", "Accept": "application/json"}
+    if headers:
+        merged_headers.update(headers)
+    request = Request(url, data=data, headers=merged_headers, method=method)
     with urlopen(request, timeout=timeout_seconds) as response:
         result = json.loads(response.read().decode("utf-8"))
         if not isinstance(result, dict):
@@ -252,7 +255,8 @@ def run_provider_preflight(
                 if isinstance(model_capabilities, list):
                     report["model_capabilities"][spec.primary_model] = {
                         "function_calling": "tools" in model_capabilities,
-                        "structured_output": "completion" in model_capabilities,
+                        # Ollama /api/show does not expose a JSON-schema capability flag.
+                        "structured_output": None,
                     }
                 else:
                     report["model_capabilities"][spec.primary_model] = {

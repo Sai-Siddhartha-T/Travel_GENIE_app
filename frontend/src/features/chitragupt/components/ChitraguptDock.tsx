@@ -132,7 +132,7 @@ export function ChitraguptDock() {
 
   return (
     <div
-      className="fixed bottom-4 end-4 z-40 flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2.5"
+      className="fixed bottom-3 end-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2.5 sm:bottom-4 sm:end-4 sm:max-w-[calc(100vw-2rem)]"
       aria-label="GENIE Chitragupt Voice Assistant"
     >
       {/* Expandable Ultra-Transparent Crystal Glass Panel */}

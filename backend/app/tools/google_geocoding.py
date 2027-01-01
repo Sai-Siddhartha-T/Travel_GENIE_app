@@ -60,6 +60,13 @@ class GoogleGeocodingProvider:
             raise ProviderError("provider_unavailable")
 
         data = res.json()
+        status = data.get("status") if isinstance(data, dict) else None
+        if status == "REQUEST_DENIED":
+            raise ProviderError("geocoding_billing_or_auth_required")
+        if status == "OVER_QUERY_LIMIT":
+            raise ProviderError("provider_rate_limited")
+        if status == "INVALID_REQUEST":
+            raise ProviderError("invalid_geocoding_request")
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list) or not results:
             raise ProviderError("address_not_found")

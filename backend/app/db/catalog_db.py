@@ -414,10 +414,16 @@ def query_hotels(*, city: str, max_budget: int | None = None) -> list[dict[str, 
 
         cur.execute(
             f"""
-            SELECT id, city_id, city_name, hotel_name, tier, star_rating::float AS star_rating,
-                   nightly_inr, neighbourhood, amenities, description, image_url
-            FROM catalog_hotels
-            WHERE {' AND '.join(clauses)}
+            SELECT * FROM (
+                SELECT DISTINCT ON (LOWER(city_id), LOWER(hotel_name))
+                       id, city_id, city_name, hotel_name, tier, star_rating::float AS star_rating,
+                       nightly_inr, neighbourhood, amenities, description, image_url
+                FROM catalog_hotels
+                WHERE {' AND '.join(clauses)}
+                ORDER BY LOWER(city_id), LOWER(hotel_name),
+                         CASE WHEN id ~ '^hotel-[a-z0-9-]+-[0-9]+-' THEN 0 ELSE 1 END,
+                         nightly_inr ASC
+            ) deduped
             ORDER BY nightly_inr ASC
             """,
             params,

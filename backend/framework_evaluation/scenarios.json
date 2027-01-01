@@ -173,7 +173,7 @@
     },
     "constraints": {},
     "mcp_mode": "unavailable",
-    "live_eligible": true
+    "live_eligible": false
   },
   {
     "scenario_id": "malformed_model_output",

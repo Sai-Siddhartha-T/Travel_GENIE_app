@@ -556,23 +556,34 @@ async def _confirm_modification_tx(
     proposal_id: UUID,
     payload: PendingModificationConfirmRequest | None,
 ) -> tuple[dict, UUID | None]:
+    deferred_error: PendingModificationError | None = None
+    res: dict = {}
+    wf_id: UUID | None = None
     async with session.begin():
         trip = await _get_trip(session, trip_id)
         _require_trip_access(request, trip)
-        res = await confirm_and_execute_pending_modification(
-            session,
-            proposal_id,
-            trip_id=trip_id,
-            expected_version=payload.itinerary_version if payload else None,
-            expected_hash=payload.content_hash if payload else None,
-            raise_on_failure=True,
-        )
-        wf_id: UUID | None = None
-        if not res.get("idempotent_replay"):
+        try:
+            res = await confirm_and_execute_pending_modification(
+                session,
+                proposal_id,
+                trip_id=trip_id,
+                expected_version=payload.itinerary_version if payload else None,
+                expected_hash=payload.content_hash if payload else None,
+                raise_on_failure=True,
+            )
+        except PendingModificationError as exc:
+            # Persist terminal state transitions (expired/stale) before returning 409.
+            if exc.code in ("proposal_expired", "proposal_stale"):
+                deferred_error = exc
+            else:
+                raise
+        if deferred_error is None and not res.get("idempotent_replay"):
             run = await session.scalar(select(WorkflowRun).where(WorkflowRun.trip_id == trip_id))
             if run is not None and run.status == "decision_pending_resume":
                 wf_id = run.workflow_id
-        return res, wf_id
+    if deferred_error is not None:
+        raise deferred_error
+    return res, wf_id
 
 
 _PAYMENT_ATTEMPT_NOT_FOUND = "PaymentAttempt not found"

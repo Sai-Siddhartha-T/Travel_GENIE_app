@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from time import perf_counter
 from typing import Any
+
+for _noisy in ("httpx", "httpx2", "httpcore", "httpcore.http11", "httpcore.connection"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 from .config import ProviderConfig
 from .models import EvaluationScenario, ModelProposal

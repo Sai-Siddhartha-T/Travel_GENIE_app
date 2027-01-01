@@ -25,10 +25,22 @@ async def discover(
     trip = TravelRequest.model_validate(request)
     if not python.is_file():
         raise RuntimeError("MCP server interpreter is unavailable")
+    mcp_env = {
+        "ENVIRONMENT": "test",
+        "ATTRACTION_PROVIDER": "mock",
+        "ROUTES_PROVIDER": "mock",
+        "HOTEL_PROVIDER": "mock",
+        "RESTAURANT_PROVIDER": "mock",
+        "TRANSPORT_PROVIDER": "mock",
+        "GEOCODING_PROVIDER": "mock",
+        "SERPAPI_API_KEY": "",
+        "GOOGLE_MAPS_API_KEY": "",
+    }
     params = StdioServerParameters(
         command=str(python),
         args=["-m", "app.tools.attraction_server"],
         cwd=BACKEND,
+        env=mcp_env,
     )
     try:
         async with asyncio.timeout(30), Client(params, read_timeout_seconds=25) as client:

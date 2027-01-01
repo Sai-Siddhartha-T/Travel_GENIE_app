@@ -142,12 +142,21 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+_EPHEMERAL_HITL_SECRET = secrets.token_urlsafe(32)
+
+
+def _hitl_signing_secret() -> str:
+    if settings.chitragupt_guest_session_secret:
+        val = settings.chitragupt_guest_session_secret.get_secret_value().strip()
+        if val:
+            return val
+    if (settings.environment or "").strip().lower() == "production":
+        raise RuntimeError("CHITRAGUPT_GUEST_SESSION_SECRET must be configured in production")
+    return _EPHEMERAL_HITL_SECRET
+
+
 def _sign_confirmation_token(session_id: UUID, audit_id: UUID, tool_name: str, args_hash: str) -> str:
-    secret = (
-        settings.chitragupt_guest_session_secret.get_secret_value()
-        if settings.chitragupt_guest_session_secret
-        else (settings.razorpay_key_secret.get_secret_value() if settings.razorpay_key_secret else "chitragupt-local-hitl")
-    )
+    secret = _hitl_signing_secret()
     nonce = secrets.token_hex(8)
     payload = f"{session_id}:{audit_id}:{tool_name}:{args_hash}:{nonce}"
     sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
