@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/layout/AppShell";
 import { ChitraguptProvider } from "./features/chitragupt/ChitraguptProvider";
@@ -7,6 +8,8 @@ import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { CommandCentrePage } from "./pages/CommandCentrePage";
 import { LandingPage } from "./pages/LandingPage";
 import { PlanTripPage } from "./pages/PlanTripPage";
+
+const ObservabilityPage = lazy(() => import("./pages/ObservabilityPage"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,6 +36,14 @@ export function App() {
                 <Route path="/trips/:tripId/routes" element={<CommandCentrePage section="routes" />} />
                 <Route path="/trips/:tripId/assistant" element={<CommandCentrePage section="assistant" />} />
                 <Route path="/trips/:tripId/approvals" element={<ApprovalsPage />} />
+                <Route
+                  path="/observability"
+                  element={
+                    <Suspense fallback={<div className="p-8 text-sm text-white">Loading observability...</div>}>
+                      <ObservabilityPage />
+                    </Suspense>
+                  }
+                />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

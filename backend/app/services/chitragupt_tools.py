@@ -2155,19 +2155,35 @@ async def execute_chitragupt_tool(
 ) -> ChitraguptToolExecuteResponse:
     started = time.perf_counter()
     screen_ctx_token = set_current_screen_state(screen_state) if screen_state is not None else None
+    from app.core.observability import traced_span
+    from app.services.tool_policy import get_tool_policy
+
+    policy = get_tool_policy(tool_name, registry=TOOL_REGISTRY)
     try:
-        return await _execute_chitragupt_tool_inner(
-            session=session,
-            cg_session=cg_session,
-            tool_call_id=tool_call_id,
-            tool_name=tool_name,
-            raw_arguments=raw_arguments,
-            trip=trip,
-            runtime=runtime,
-            idempotency_key=idempotency_key,
-            confirmed_audit=confirmed_audit,
-            started=started,
-        )
+        with traced_span(
+            f"chitragupt.tool.{tool_name}",
+            {
+                "tool.name": tool_name,
+                "tool.category": policy.category,
+                "tool.risk_tier": policy.risk_tier,
+                "tool.requires_confirmation": policy.requires_confirmation,
+                "tool.idempotent": policy.idempotent,
+                "session.id": str(cg_session.id),
+                "trip.id": str(trip.id) if trip else None,
+            },
+        ):
+            return await _execute_chitragupt_tool_inner(
+                session=session,
+                cg_session=cg_session,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                raw_arguments=raw_arguments,
+                trip=trip,
+                runtime=runtime,
+                idempotency_key=idempotency_key,
+                confirmed_audit=confirmed_audit,
+                started=started,
+            )
     finally:
         if screen_ctx_token is not None:
             reset_current_screen_state(screen_ctx_token)

@@ -179,5 +179,28 @@ def app_lookup_destination(destination_id: str) -> CallToolResult:
     )
 
 
+@mcp.tool(
+    name="get_agent_stack_status",
+    title="Get Agent Stack Status",
+    description="Return sanitized readiness for A2A, MCP, OpenTelemetry, LangSmith/Langfuse, sandbox, browser, and durable events.",
+)
+def get_agent_stack_status() -> CallToolResult:
+    try:
+        with httpx.Client(timeout=2.5) as client:
+            r = client.get(f"{API_BASE}/api/v1/observability/status")
+            if r.is_success:
+                data = r.json()
+                return CallToolResult(
+                    content=[TextContent(type="text", text="Agent stack status retrieved from backend.")],
+                    structured_content={"backend_online": True, **data},
+                )
+    except Exception:
+        pass
+    return CallToolResult(
+        content=[TextContent(type="text", text="Backend offline; MCP companion server itself is healthy.")],
+        structured_content={"backend_online": False, "mcp_companion": "healthy"},
+    )
+
+
 if __name__ == "__main__":
     mcp.run()

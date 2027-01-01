@@ -11,10 +11,61 @@ _SENSITIVE_QUERY_RE = re.compile(
     re.IGNORECASE,
 )
 
+_PII_KEY_NAMES = frozenset({
+    "api_key",
+    "apikey",
+    "key",
+    "token",
+    "access_token",
+    "refresh_token",
+    "secret",
+    "password",
+    "authorization",
+    "cookie",
+    "aadhaar",
+    "aadhaar_number",
+    "passport",
+    "passport_number",
+    "pan",
+    "pan_number",
+    "id_number",
+    "email",
+    "phone",
+    "phone_number",
+    "mobile",
+    "card_number",
+    "cvv",
+    "dob",
+    "date_of_birth",
+    "address",
+})
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")
+
 
 def redact_sensitive_text(text: str) -> str:
-    """Scrub secret query parameters from URLs and log messages."""
-    return _SENSITIVE_QUERY_RE.sub(r"\1[REDACTED]", text)
+    """Scrub secret query parameters, emails, and Indian phone numbers from text."""
+    scrubbed = _SENSITIVE_QUERY_RE.sub(r"\1[REDACTED]", text)
+    scrubbed = _EMAIL_RE.sub("[EMAIL_REDACTED]", scrubbed)
+    scrubbed = _PHONE_RE.sub("[PHONE_REDACTED]", scrubbed)
+    return scrubbed
+
+
+def redact_pii_recursive(value: object) -> object:
+    """Recursively redact sensitive keys and PII patterns across dicts, lists, tuples, and strings."""
+    if isinstance(value, dict):
+        return {
+            k: ("[REDACTED]" if str(k).casefold() in _PII_KEY_NAMES else redact_pii_recursive(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_pii_recursive(item) for item in value]
+    if isinstance(value, tuple):
+        return [redact_pii_recursive(item) for item in value]
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    return value
 
 
 class SecretRedactionFilter(logging.Filter):

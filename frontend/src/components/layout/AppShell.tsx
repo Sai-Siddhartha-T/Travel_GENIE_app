@@ -27,6 +27,7 @@ export function AppShell() {
           { to: `/trips/${activeTripId}/assistant`, label: "AI Assistant" },
         ]
       : []),
+    { to: "/observability", label: "Observability" },
   ];
 
   return (

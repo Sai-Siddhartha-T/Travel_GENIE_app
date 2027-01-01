@@ -20,6 +20,7 @@ from app.db.models.itinerary_version import ItineraryVersion
 from app.db.models.pending_modification import PendingModification
 from app.db.models.planned_visit import PlannedVisit
 from app.db.models.trip import Trip
+from app.db.models.trip_domain_event import TripDomainEvent
 from app.db.models.trip_extensions import (
     ActivityProgress,
     ReplanningChange,
@@ -60,6 +61,7 @@ __all__ = [
     "ReplanningRequest",
     "Trip",
     "TripDestination",
+    "TripDomainEvent",
     "TripProgress",
     "TripAttraction",
     "TripHospitalityCandidate",

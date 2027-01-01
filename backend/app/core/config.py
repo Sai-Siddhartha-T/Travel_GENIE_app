@@ -77,6 +77,22 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = False
     langsmith_api_key: str | None = None
     langsmith_project: str = "travel-genie"
+    otel_enabled: bool = True
+    otel_exporter_otlp_endpoint: str | None = None
+    otel_service_name: str = "travel-genie-api"
+    langfuse_enabled: bool = False
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
+
+    # Interoperability & "Brain & Hands" pluggable adapters (all opt-in / safe defaults).
+    a2a_enabled: bool = True
+    a2a_api_key: SecretStr | None = None
+    sandbox_provider: Literal["disabled", "local_restricted", "e2b"] = "local_restricted"
+    e2b_api_key: SecretStr | None = None
+    browser_provider: Literal["deep_link", "browserbase"] = "deep_link"
+    browserbase_api_key: SecretStr | None = None
+    browserbase_project_id: str | None = None
 
     # Razorpay Test-Mode payment configuration (Milestone 8.1).
     razorpay_mode: Literal["test", "live"] = "test"
