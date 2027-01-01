@@ -35,7 +35,13 @@ def test_restart_revision_approval_and_duplicate(tmp_path: Path) -> None:
     initial = cli(tmp_path, "start", REQUEST)
     assert initial["workflow_status"] == "awaiting_review"
     assert initial["approval_status"] == "pending" and initial["final_itinerary"] is None
-    assert initial["extracted_requirements"] == REQUEST | {"interests": []}
+    assert initial["extracted_requirements"] == REQUEST | {
+        "interests": [],
+        "hotel": None,
+        "travel_mode": "DRIVE",
+        "cost_inputs": None,
+        "transport_timeline": None,
+    }
     assert initial["discovered_attractions"]["is_mock"]
     assert all(a["source"] == "mock_fixture" for a in initial["discovered_attractions"]["attractions"])
     assert [v["date"] for v in initial["proposed_itinerary"]] == ["2027-01-01","2027-01-02","2027-01-03"]
