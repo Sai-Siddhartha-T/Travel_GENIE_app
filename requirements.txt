@@ -33,3 +33,7 @@ pgvector==0.5.1
 
 # Independent deterministic itinerary optimizer (protobuf 5.x compatible)
 ortools==9.12.4544
+
+# OpenTelemetry distributed tracing & redacted span ring buffer
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3

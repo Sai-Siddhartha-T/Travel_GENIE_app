@@ -107,6 +107,9 @@ jobs:
             tests/test_chitragupt_screen_control.py \
             tests/test_production_hardening_p0_p1.py \
             tests/test_razorpay_payments.py \
+            tests/test_enterprise_agentic_stack.py \
+            tests/test_stack_hardening.py \
+            tests/test_remediation_regressions.py \
             -vv --tb=short
 
   frontend:

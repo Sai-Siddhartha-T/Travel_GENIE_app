@@ -43,11 +43,15 @@ def test_policy_and_registry_hitl_exact_match_zero_drift() -> None:
 
 
 def test_value_based_pii_redaction_in_innocent_fields() -> None:
+    fake_google = "AIza" + "SyAbCdEfGhIjKlMnOpQrStUvWxYz0123"
+    fake_groq = "gsk_" + "AbCdEfGhIjKlMnOpQrStUvWxYz"
+    fake_rzp = "rzp_test_" + "1234567890abcd"
+    fake_lf = "sk-lf-" + "12345678-1234-1234-1234-1234567890ab"
     data = {
         "message": "Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456 called https://api.example.com?key=RAW_SECRET_1",
         "description": "PAN ABCDE1234F Aadhaar 1234 5678 9012 phone 9876543210 email test.user@domain.in",
-        "error": "Failed with key AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz0123 and gsk_AbCdEfGhIjKlMnOpQrStUvWxYz",
-        "nested": [{"note": "rzp_test_1234567890abcd and sk-lf-12345678-1234-1234-1234-1234567890ab"}],
+        "error": f"Failed with key {fake_google} and {fake_groq}",
+        "nested": [{"note": f"{fake_rzp} and {fake_lf}"}],
     }
     clean = str(redact_pii_recursive(data))
     for secret in (
@@ -57,10 +61,10 @@ def test_value_based_pii_redaction_in_innocent_fields() -> None:
         "1234 5678 9012",
         "9876543210",
         "test.user@domain.in",
-        "AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz0123",
-        "gsk_AbCdEfGhIjKlMnOpQrStUvWxYz",
-        "rzp_test_1234567890abcd",
-        "sk-lf-12345678-1234-1234-1234-1234567890ab",
+        fake_google,
+        fake_groq,
+        fake_rzp,
+        fake_lf,
     ):
         assert secret not in clean
 

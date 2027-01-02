@@ -14,15 +14,28 @@ import os
 import threading
 import time
 from typing import Any, Iterator
+from uuid import uuid4
 
 from opentelemetry import trace
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
-from opentelemetry.sdk.trace.export import (
-    SimpleSpanProcessor,
-    SpanExporter,
-    SpanExportResult,
-)
+
+try:
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+    from opentelemetry.sdk.trace.export import (
+        SimpleSpanProcessor,
+        SpanExporter,
+        SpanExportResult,
+    )
+
+    _HAS_OTEL_SDK = True
+except ImportError:  # pragma: no cover - fallback when opentelemetry-sdk is absent
+    Resource = None  # type: ignore[assignment]
+    ReadableSpan = Any  # type: ignore[assignment,misc]
+    TracerProvider = None  # type: ignore[assignment]
+    SimpleSpanProcessor = None  # type: ignore[assignment]
+    SpanExporter = object  # type: ignore[assignment,misc]
+    SpanExportResult = None  # type: ignore[assignment]
+    _HAS_OTEL_SDK = False
 
 from app.core.config import settings
 from app.core.logging import redact_pii_recursive
@@ -35,23 +48,23 @@ _SPAN_RING: deque[dict[str, Any]] = deque(maxlen=_MAX_RING_SPANS)
 _OTEL_CONFIGURED = False
 
 
-class RingBufferSpanExporter(SpanExporter):
+class RingBufferSpanExporter(SpanExporter):  # type: ignore[valid-type,misc]
     """In-memory bounded span exporter storing PII-redacted spans for live diagnostics."""
 
-    def export(self, spans: Any) -> SpanExportResult:
+    def export(self, spans: Any) -> Any:
         with _RING_LOCK:
             for span in spans:
                 try:
                     _SPAN_RING.append(_serialize_span(span))
                 except Exception:
                     continue
-        return SpanExportResult.SUCCESS
+        return SpanExportResult.SUCCESS if SpanExportResult is not None else None
 
     def shutdown(self) -> None:
         return None
 
 
-def _serialize_span(span: ReadableSpan) -> dict[str, Any]:
+def _serialize_span(span: Any) -> dict[str, Any]:
     ctx = span.get_span_context()
     start_ns = span.start_time or 0
     end_ns = span.end_time or start_ns
@@ -73,6 +86,24 @@ def _serialize_span(span: ReadableSpan) -> dict[str, Any]:
     }
 
 
+def _append_fallback_span(
+    name: str, status: str, duration_ms: float, safe_attrs: dict[str, Any]
+) -> None:
+    with _RING_LOCK:
+        _SPAN_RING.append(
+            {
+                "trace_id": uuid4().hex,
+                "span_id": uuid4().hex[:16],
+                "parent_span_id": None,
+                "name": name,
+                "status": status,
+                "duration_ms": duration_ms,
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "attributes": safe_attrs,
+            }
+        )
+
+
 def get_recent_traces(limit: int = 50) -> list[dict[str, Any]]:
     capped = max(1, min(limit, _MAX_RING_SPANS))
     with _RING_LOCK:
@@ -90,6 +121,13 @@ def configure_otel() -> None:
     """Initialize OpenTelemetry TracerProvider with redacted ring-buffer exporter."""
     global _OTEL_CONFIGURED
     if not settings.otel_enabled or _OTEL_CONFIGURED:
+        return
+    if not _HAS_OTEL_SDK or TracerProvider is None or Resource is None or SimpleSpanProcessor is None:
+        logger.warning(
+            "otel_sdk_unavailable",
+            extra={"reason": "opentelemetry-sdk not installed; using in-memory span fallback"},
+        )
+        _OTEL_CONFIGURED = True
         return
     provider = TracerProvider(
         resource=Resource.create({"service.name": settings.otel_service_name})
@@ -142,15 +180,21 @@ def traced_span(name: str, attributes: dict[str, Any] | None = None) -> Iterator
                 span.set_attribute(str(k), v)
             else:
                 span.set_attribute(str(k), str(v))
+        status_label = "OK"
         try:
             yield span
             span.set_status(trace.StatusCode.OK)
         except Exception as exc:
+            status_label = "ERROR"
             span.set_status(trace.StatusCode.ERROR, type(exc).__name__)
             span.set_attribute("error.type", type(exc).__name__)
+            safe_attrs["error.type"] = type(exc).__name__
             raise
         finally:
-            span.set_attribute("duration_ms", round((time.monotonic() - t0) * 1000.0, 2))
+            dur = round((time.monotonic() - t0) * 1000.0, 2)
+            span.set_attribute("duration_ms", dur)
+            if not _HAS_OTEL_SDK:
+                _append_fallback_span(name, status_label, dur, safe_attrs)
 
 
 def configure_langfuse() -> bool:
