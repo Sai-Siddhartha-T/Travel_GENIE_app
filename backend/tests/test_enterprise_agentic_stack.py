@@ -160,6 +160,8 @@ async def test_durable_domain_events_idempotent_append_and_replay() -> None:
     from decimal import Decimal
     from uuid import uuid4
 
+    from app.db.models.workflow_run import WorkflowRun
+
     uid = uuid4()
     async with async_session_factory() as session, session.begin():
         user = User(email=f"ev-{uid}@travel-genie.local")
@@ -179,6 +181,8 @@ async def test_durable_domain_events_idempotent_append_and_replay() -> None:
             currency="INR",
         )
         session.add(trip)
+        await session.flush()
+        session.add(WorkflowRun(workflow_id=uid, trip_id=trip.id, status="created"))
         await session.flush()
         trip_id = trip.id
 
