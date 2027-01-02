@@ -39,6 +39,7 @@ _SAFE_FUNCS: dict[str, Any] = {
     "len": len,
 }
 _MAX_AST_NODES = 64
+_MAX_SANDBOX_OUTPUT_CHARS = 8192
 
 
 class SandboxError(RuntimeError):
@@ -106,27 +107,38 @@ class LocalRestrictedSandbox:
             and not k.startswith("_")
             and isinstance(v, (int, float, bool, str, list, tuple, dict, type(None)))
         }
-        return _eval_node(tree, safe_env)
+        result = _eval_node(tree, safe_env)
+        if len(repr(result)) > _MAX_SANDBOX_OUTPUT_CHARS:
+            raise SandboxError("Sandbox output exceeded maximum allowed size")
+        return result
 
 
 class E2BSandboxAdapter:
     """Optional E2B Firecracker microVM adapter (never fabricates live execution)."""
 
     def __init__(self) -> None:
+        self._enabled = bool(settings.e2b_enabled)
         self._has_key = bool(settings.e2b_api_key and settings.e2b_api_key.get_secret_value().strip())
         self._has_pkg = importlib.util.find_spec("e2b") is not None
 
     def status(self) -> dict[str, Any]:
+        configured = self._enabled and self._has_key and self._has_pkg
+        state = "configured" if configured else ("disabled" if not self._enabled else "degraded")
         return {
             "provider": "e2b",
-            "configured": self._has_key and self._has_pkg,
+            "enabled": self._enabled,
+            "state": state,
+            "configured": configured,
             "key_configured": self._has_key,
             "sdk_installed": self._has_pkg,
+            "timeout_seconds": settings.e2b_timeout_seconds,
             "isolation": "firecracker_microvm",
             "secrets_injected": False,
         }
 
     def execute_safe_expression(self, expression: str, context: dict[str, Any] | None = None) -> Any:
+        if not self._enabled:
+            raise SandboxError("E2B sandbox is disabled (set E2B_ENABLED=true)")
         if not (self._has_key and self._has_pkg):
             raise SandboxError("E2B sandbox is not configured (requires E2B_API_KEY and e2b package)")
         raise SandboxError("E2B remote execution requires explicit opt-in provisioning")

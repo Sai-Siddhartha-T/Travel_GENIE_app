@@ -42,13 +42,23 @@ _PII_KEY_NAMES = frozenset({
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")
+_BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
+_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_AADHAAR_RE = re.compile(r"(?<!\d)\d{4}[\s-]\d{4}[\s-]\d{4}(?!\d)|(?<!\d)\d{12}(?!\d)")
+_API_KEY_PREFIX_RE = re.compile(
+    r"\b(?:AIza[0-9A-Za-z_-]{20,}|gsk_[0-9A-Za-z]{20,}|rzp_(?:test|live)_[0-9A-Za-z]{8,}|sk-lf-[0-9a-f-]{16,}|pk-lf-[0-9a-f-]{16,}|sk-[0-9A-Za-z]{20,})\b"
+)
 
 
 def redact_sensitive_text(text: str) -> str:
-    """Scrub secret query parameters, emails, and Indian phone numbers from text."""
+    """Scrub secret query params, key prefixes, bearer tokens, emails, phones, PAN, and Aadhaar."""
     scrubbed = _SENSITIVE_QUERY_RE.sub(r"\1[REDACTED]", text)
+    scrubbed = _BEARER_RE.sub(r"\1[REDACTED]", scrubbed)
+    scrubbed = _API_KEY_PREFIX_RE.sub("[API_KEY_REDACTED]", scrubbed)
     scrubbed = _EMAIL_RE.sub("[EMAIL_REDACTED]", scrubbed)
     scrubbed = _PHONE_RE.sub("[PHONE_REDACTED]", scrubbed)
+    scrubbed = _PAN_RE.sub("[PAN_REDACTED]", scrubbed)
+    scrubbed = _AADHAAR_RE.sub("[AADHAAR_REDACTED]", scrubbed)
     return scrubbed
 
 

@@ -2282,8 +2282,44 @@ async def _execute_chitragupt_tool_inner(
             error="An active trip is required for this operation.",
         )
 
+    # Centralized Tool Policy enforcement (single source of truth for risk, scope & HITL).
+    from app.services.tool_policy import authorize_tool_call
+
+    effective_confirmation = bool(spec.requires_confirmation)
+    allowed, policy_reason, policy = authorize_tool_call(
+        tool_name,
+        has_confirmation=confirmed_audit is not None,
+        registry=TOOL_REGISTRY,
+    )
+    if policy.requires_confirmation:
+        effective_confirmation = True
+    if not allowed and policy_reason != "confirmation_required":
+        audit = ChitraguptToolAuditLog(
+            id=uuid4(),
+            session_id=cg_session.id,
+            trip_id=trip.id if trip else None,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+            idempotency_key=idempotency_key,
+            arguments_json=_sanitize_args(raw_arguments),
+            requires_confirmation=effective_confirmation,
+            confirmation_status="denied",
+            execution_status="blocked",
+            error_code=policy_reason or "policy_denied",
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
+        session.add(audit)
+        await session.flush()
+        return ChitraguptToolExecuteResponse(
+            audit_id=audit.id,
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            status="blocked",
+            error=f"Tool '{tool_name}' denied by security policy ({policy_reason}).",
+        )
+
     # HITL Confirmation Gate: never execute sensitive financial/booking actions without explicit click!
-    if spec.requires_confirmation and confirmed_audit is None:
+    if effective_confirmation and confirmed_audit is None:
         audit_id = uuid4()
         canonical = json.dumps(raw_arguments or {}, sort_keys=True, default=str)
         args_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]

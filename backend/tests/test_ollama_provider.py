@@ -314,7 +314,12 @@ def test_ollama_registered_in_default_registry():
     provider = default_registry.resolve("ollama")
     assert isinstance(provider, OllamaLLMProvider)
     assert provider.base_url == settings.ollama_base_url
-    assert provider.default_model == settings.llm_model
+    expected_model = (
+        settings.llm_model
+        if settings.llm_provider == "ollama" and settings.llm_model != "deterministic-mock"
+        else "llama3.2:latest"
+    )
+    assert provider.default_model == expected_model
 
 
 def test_ollama_implements_unified_provider_protocol():

@@ -10,6 +10,10 @@ Consequential write/financial/HITL operations are strictly DENIED via A2A.
 from __future__ import annotations
 
 import hmac
+import json
+import threading
+import time
+from collections import defaultdict, deque
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.api.errors import AppError
 from app.core.config import settings
+from app.core.logging import redact_pii_recursive
 from app.core.observability import traced_span
 from app.data.destinations import (
     FIFTY_DESTINATIONS,
@@ -29,14 +34,54 @@ from app.services.tool_policy import authorize_tool_call
 
 a2a_router = APIRouter(tags=["a2a"])
 
+_MAX_A2A_PAYLOAD_BYTES = 16 * 1024
+_RATE_LIMIT_PER_MIN = 60
+_REPLAY_TTL_SECONDS = 300.0
+_RL_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_SEEN_TASK_IDS: dict[str, float] = {}
+
+
+def reset_a2a_guards() -> None:
+    """Reset in-memory rate-limit and replay caches (for deterministic tests)."""
+    with _RL_LOCK:
+        _RATE_BUCKETS.clear()
+        _SEEN_TASK_IDS.clear()
+
+
+def _enforce_rate_limit(agent_id: str) -> None:
+    now = time.monotonic()
+    cutoff = now - 60.0
+    with _RL_LOCK:
+        bucket = _RATE_BUCKETS[agent_id]
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= _RATE_LIMIT_PER_MIN:
+            raise AppError("a2a_rate_limited", "A2A rate limit exceeded.", 429)
+        bucket.append(now)
+
+
+def _check_replay(task_id: str) -> None:
+    now = time.monotonic()
+    with _RL_LOCK:
+        expired = [k for k, ts in _SEEN_TASK_IDS.items() if now - ts > _REPLAY_TTL_SECONDS]
+        for k in expired:
+            _SEEN_TASK_IDS.pop(k, None)
+        if task_id in _SEEN_TASK_IDS:
+            raise AppError("a2a_replay_detected", f"Duplicate task_id '{task_id}' rejected.", 409)
+        if len(_SEEN_TASK_IDS) >= 2000:
+            oldest = min(_SEEN_TASK_IDS, key=_SEEN_TASK_IDS.__getitem__)
+            _SEEN_TASK_IDS.pop(oldest, None)
+        _SEEN_TASK_IDS[task_id] = now
+
 
 class A2ATaskRequest(BaseModel):
-    task_id: str | None = None
+    task_id: str | None = Field(default=None, max_length=120)
     skill: str = Field(min_length=1, max_length=100)
     input: dict[str, Any] = Field(default_factory=dict)
 
 
-def _require_a2a_access(request: Request) -> None:
+def _require_a2a_access(request: Request) -> str:
     if not settings.a2a_enabled:
         raise AppError("a2a_disabled", "A2A endpoint is disabled.", 503)
     expected = (
@@ -51,6 +96,7 @@ def _require_a2a_access(request: Request) -> None:
         provided = (request.headers.get("X-A2A-API-Key") or "").strip()
         if not provided or not hmac.compare_digest(provided, expected):
             raise AppError("a2a_unauthorized", "Valid X-A2A-API-Key required.", 401)
+    return (request.headers.get("X-A2A-Agent-Id") or (request.client.host if request.client else "anonymous"))[:120]
 
 
 @a2a_router.get("/.well-known/agent.json")
@@ -103,8 +149,17 @@ async def get_agent_card() -> dict[str, Any]:
 @a2a_router.post("/api/a2a/tasks")
 async def execute_a2a_task(payload: A2ATaskRequest, request: Request) -> dict[str, Any]:
     """Execute an authorized read-only A2A skill; strictly blocks write/financial tools."""
-    _require_a2a_access(request)
+    agent_id = _require_a2a_access(request)
+    _enforce_rate_limit(agent_id)
+
+    raw_size = len(json.dumps(payload.input, default=str).encode("utf-8"))
+    if raw_size > _MAX_A2A_PAYLOAD_BYTES:
+        raise AppError("a2a_payload_too_large", "A2A task payload exceeds 16 KB limit.", 413)
+
+    if payload.task_id:
+        _check_replay(payload.task_id)
     task_id = payload.task_id or f"a2a-{uuid4().hex[:12]}"
+    correlation_id = (request.headers.get("X-Request-ID") or task_id)[:120]
     skill = payload.skill.strip()
 
     # Map A2A skill names onto canonical ToolPolicy evaluation (fail closed!).
@@ -118,7 +173,10 @@ async def execute_a2a_task(payload: A2ATaskRequest, request: Request) -> dict[st
             details={"risk_tier": policy.risk_tier, "requires_confirmation": policy.requires_confirmation},
         )
 
-    with traced_span("a2a.task", {"a2a.task_id": task_id, "a2a.skill": skill}):
+    with traced_span(
+        "a2a.task",
+        {"a2a.task_id": task_id, "a2a.skill": skill, "a2a.agent_id": agent_id, "correlation_id": correlation_id},
+    ):
         if skill == "search_destinations":
             region = str(payload.input.get("region") or "").strip().casefold()
             items = [serialize_destination(d) for d in FIFTY_DESTINATIONS]
@@ -153,7 +211,8 @@ async def execute_a2a_task(payload: A2ATaskRequest, request: Request) -> dict[st
 
     return {
         "task_id": task_id,
+        "correlation_id": correlation_id,
         "status": {"state": "completed"},
         "skill": skill,
-        "artifacts": [{"mimeType": "application/json", "data": result_data}],
+        "artifacts": [{"mimeType": "application/json", "data": redact_pii_recursive(result_data)}],
     }

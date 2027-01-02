@@ -89,8 +89,11 @@ class Settings(BaseSettings):
     a2a_enabled: bool = True
     a2a_api_key: SecretStr | None = None
     sandbox_provider: Literal["disabled", "local_restricted", "e2b"] = "local_restricted"
+    e2b_enabled: bool = False
     e2b_api_key: SecretStr | None = None
+    e2b_timeout_seconds: int = Field(default=30, ge=5, le=300)
     browser_provider: Literal["deep_link", "browserbase"] = "deep_link"
+    browserbase_enabled: bool = False
     browserbase_api_key: SecretStr | None = None
     browserbase_project_id: str | None = None
 

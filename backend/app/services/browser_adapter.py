@@ -52,6 +52,7 @@ class BrowserbaseAdapter:
     """Optional Browserbase cloud browser adapter for legacy portals lacking APIs."""
 
     def __init__(self) -> None:
+        self._enabled = bool(settings.browserbase_enabled)
         self._has_key = bool(
             settings.browserbase_api_key and settings.browserbase_api_key.get_secret_value().strip()
         )
@@ -59,9 +60,13 @@ class BrowserbaseAdapter:
         self._has_pkg = importlib.util.find_spec("browserbase") is not None
 
     def status(self) -> dict[str, Any]:
+        configured = self._enabled and self._has_key and self._has_project and self._has_pkg
+        state = "configured" if configured else ("disabled" if not self._enabled else "degraded")
         return {
             "provider": "browserbase",
-            "configured": self._has_key and self._has_project and self._has_pkg,
+            "enabled": self._enabled,
+            "state": state,
+            "configured": configured,
             "key_configured": self._has_key,
             "project_configured": self._has_project,
             "sdk_installed": self._has_pkg,
@@ -69,6 +74,8 @@ class BrowserbaseAdapter:
         }
 
     def prepare_handoff(self, target_url: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not self._enabled:
+            raise BrowserAdapterError("Browserbase is disabled (set BROWSERBASE_ENABLED=true)")
         if not (self._has_key and self._has_project and self._has_pkg):
             raise BrowserAdapterError(
                 "Browserbase is not configured (requires BROWSERBASE_API_KEY, BROWSERBASE_PROJECT_ID, and browserbase package)"

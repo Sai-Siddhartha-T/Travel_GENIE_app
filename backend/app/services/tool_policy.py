@@ -55,6 +55,14 @@ _EXPLICIT_POLICIES: dict[str, dict[str, Any]] = {
         "injects_secrets": ("RAZORPAY_API_KEY", "RAZORPAY_KEY_SECRET"),
         "a2a_allowed": False,
     },
+    "prepare_booking_proposal": {
+        "category": "booking",
+        "risk_tier": "write",
+        "idempotent": True,
+        "requires_confirmation": False,
+        "required_scopes": ("booking:write",),
+        "a2a_allowed": False,
+    },
     "prepare_ola_ride": {
         "category": "mobility",
         "risk_tier": "financial",
